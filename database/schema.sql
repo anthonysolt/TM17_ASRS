@@ -380,8 +380,24 @@ CREATE TABLE app_settings (
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Deferred recalculation of survey-sourced goals (see src/lib/goals/goal-sync-queue.js).
+CREATE TABLE goal_sync_state (
+  initiative_id INTEGER PRIMARY KEY REFERENCES initiative(initiative_id) ON DELETE CASCADE,
+  dirty_since TEXT,
+  last_synced_at TEXT
+);
+
+-- Request rate limits shared by every app server (fixed windows; see src/lib/rate-limit.js).
+CREATE TABLE rate_limit (
+  bucket_key TEXT PRIMARY KEY,
+  window_start TEXT NOT NULL,
+  hit_count INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE INDEX idx_session_user_id ON session(user_id);
 CREATE INDEX idx_session_expires_at ON session(expires_at);
+CREATE INDEX idx_rate_limit_window_start ON rate_limit(window_start);
+CREATE INDEX idx_goal_sync_state_dirty ON goal_sync_state(dirty_since) WHERE dirty_since IS NOT NULL;
 CREATE INDEX idx_role_permission_user_type ON role_permission(user_type_id);
 CREATE INDEX idx_role_permission_permission ON role_permission(permission_id);
 CREATE INDEX idx_submission_initiative_date ON submission(initiative_id, submitted_at DESC);

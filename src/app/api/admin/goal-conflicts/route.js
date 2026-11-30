@@ -3,6 +3,7 @@ import db, { initializeDatabase } from '@/lib/db';
 import { requirePermission } from '@/lib/auth/server-auth';
 import { logAudit } from '@/lib/audit';
 import { performGoalUpdate } from '@/lib/goals/perform-goal-update';
+import { readJson, toErrorResponse } from '@/lib/api/http';
 
 function parseJson(s, fallback) {
   try {
@@ -64,6 +65,8 @@ export async function GET(request) {
 
     return NextResponse.json({ conflicts: enriched });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('/api/admin/goal-conflicts GET error:', error);
     return NextResponse.json({ error: 'Failed to load conflicts' }, { status: 500 });
   }
@@ -76,7 +79,7 @@ export async function PATCH(request) {
     const auth = requirePermission(request, db, 'conflicts.manage');
     if (auth.error) return auth.error;
 
-    const body = await request.json();
+    const body = await readJson(request);
     const conflictId = body.conflict_id;
     const action = body.action;
 
@@ -176,6 +179,8 @@ export async function PATCH(request) {
       goal_id: row.goal_id,
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('/api/admin/goal-conflicts PATCH error:', error);
     return NextResponse.json({ error: 'Failed to resolve conflict' }, { status: 500 });
   }

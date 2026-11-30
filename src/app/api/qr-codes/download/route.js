@@ -255,8 +255,7 @@ export async function GET(request) {
 
     return NextResponse.json(
       {
-        error: 'Failed to download QR code',
-        details: error.message
+        error: 'Failed to download QR code'
       },
       { status: 500 }
     );

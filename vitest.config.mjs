@@ -6,6 +6,8 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.js'],
     globals: true,
+    // Route tests mock the database; the rate limiter has its own tests.
+    env: { RATE_LIMIT_DISABLED: 'true' },
     coverage: {
       provider: 'v8',
       include: [

@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { getServiceContainer } from '@/lib/container/service-container';
 import { requirePermission } from '@/lib/auth/server-auth';
 import { generateReportInsights } from '@/lib/openai-report-insights';
+import { BODY_LIMITS, readJson, toErrorResponse } from '@/lib/api/http';
+import { enforceRateLimits } from '@/lib/rate-limit';
 
 function safeParseJson(value, fallback) {
   if (value === null || value === undefined || value === '') return fallback;
@@ -45,7 +47,7 @@ export async function GET(request) {
   } catch (error) {
     console.error('Error checking AI insights:', error);
     return NextResponse.json(
-      { error: 'Failed to check AI insights', details: error.message },
+      { error: 'Failed to check AI insights' },
       { status: 500 }
     );
   }
@@ -57,7 +59,7 @@ export async function POST(request) {
     const auth = requirePermission(request, db, 'reports.create');
     if (auth.error) return auth.error;
 
-    const body = await request.json();
+    const body = await readJson(request, { maxBytes: BODY_LIMITS.small });
     const reportId = body.reportId;
     const regenerate = body.regenerate === true;
 
@@ -77,6 +79,10 @@ export async function POST(request) {
     if (existing && existing.aiGenerated && !regenerate) {
       return NextResponse.json({ success: true, insights: existing, cached: true });
     }
+
+    // Cached results don't count toward the limit; every generation attempt does.
+    const limited = enforceRateLimits(db, [['aiInsightsUser', auth.user.user_id]]);
+    if (limited) return limited;
 
     // Extract data for the LLM
     const results = snapshot?.results || {};
@@ -110,9 +116,11 @@ export async function POST(request) {
 
     return NextResponse.json({ success: true, insights, cached: false });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error generating AI insights:', error);
     return NextResponse.json(
-      { error: 'Failed to generate AI insights', details: error.message },
+      { error: 'Failed to generate AI insights' },
       { status: 500 }
     );
   }

@@ -29,7 +29,7 @@ describe('/api/debug/alert POST', () => {
     expect(alertDbMock).toHaveBeenCalledTimes(1);
   });
 
-  test('handles invalid JSON body gracefully', async () => {
+  test('refuses a malformed JSON body', async () => {
     const req = new Request('http://localhost:3000/api/debug/alert', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -37,10 +37,16 @@ describe('/api/debug/alert POST', () => {
     });
 
     const res = await POST(req);
-    const payload = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(alertDbMock).not.toHaveBeenCalled();
+  });
+
+  test('sends the default alert for an empty body', async () => {
+    const res = await POST(new Request('http://localhost:3000/api/debug/alert', { method: 'POST' }));
 
     expect(res.status).toBe(200);
-    expect(payload.success).toBe(true);
     expect(alertDbMock).toHaveBeenCalledTimes(1);
+    expect(alertDbMock.mock.calls[0][0].message).toBe('debug alert');
   });
 });

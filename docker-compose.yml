@@ -1,0 +1,84 @@
+# Production stack for one EC2 server (database on Amazon RDS):
+#   - app:       3 Next.js processes (each holds one database connection and
+#                waits while its query runs, so several share the load)
+#   - caddy:     HTTPS + load balancing in front of them
+#   - migrate:   applies pending database migrations (run before each update)
+#   - bootstrap: first-time setup of an EMPTY database
+#
+# Configuration (none of these files is committed; copy the *.example files):
+#   .env          SITE_ADDRESS, ACME_EMAIL           (used by this file and Caddy)
+#   .env.app      settings and secrets for the app   (see .env.app.example)
+#   .env.migrate  the migration role's connection    (see .env.migrate.example)
+#
+# Commands:
+#   docker compose build
+#   docker compose run --rm bootstrap    # once, on an empty database
+#   docker compose run --rm migrate      # before every update
+#   docker compose up -d
+#   docker compose logs -f app
+
+name: asrs
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  app:
+    build: .
+    image: asrs-app:latest
+    env_file: .env.app
+    restart: unless-stopped
+    deploy:
+      replicas: 3
+    expose:
+      - "3000"
+    stop_grace_period: 20s
+    logging: *logging
+
+  caddy:
+    image: caddy:2.9.1
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set SITE_ADDRESS in .env (e.g. asrs.yourschool.org)}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL in .env (certificate expiry notices)}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging: *logging
+
+  migrate:
+    image: asrs-app:latest
+    profiles: ["tools"]
+    env_file: .env.migrate
+    environment:
+      # psql verifies the RDS certificate with the bundle in the image.
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /app/certs/global-bundle.pem
+    command: ["bash", "scripts/db-migrate.sh"]
+    logging: *logging
+
+  bootstrap:
+    image: asrs-app:latest
+    profiles: ["tools"]
+    env_file: .env.migrate
+    environment:
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /app/certs/global-bundle.pem
+    command: ["bash", "scripts/db-bootstrap.sh"]
+    logging: *logging
+
+volumes:
+  # Caddy's certificates and ACME account; keep them across restarts so
+  # certificates aren't requested again (Let's Encrypt rate-limits that).
+  caddy_data:
+  caddy_config:

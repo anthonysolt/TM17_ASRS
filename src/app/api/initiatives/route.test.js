@@ -70,6 +70,17 @@ describe('/api/initiatives integration', () => {
     expect(byId[emptyId].member_count).toBe(0);
   });
 
+  test('GET refuses a self-registered public account and allows staff', async () => {
+    process.env.NODE_ENV = 'development';
+    insertInitiative(state.db, { initiative_name: 'Private Initiative' });
+    const get = (tokens) => GET(new Request('http://localhost:3000/api/initiatives', {
+      headers: createAuthedRequestHeaders(tokens),
+    }));
+
+    expect((await get(createSessionForRank(state.db, { rank: 10 }))).status).toBe(403);
+    expect((await get(createSessionForRank(state.db, { rank: 50 }))).status).toBe(200);
+  });
+
   test('POST returns 401 without session in non-test env', async () => {
     process.env.NODE_ENV = 'development';
 

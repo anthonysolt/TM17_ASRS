@@ -1,0 +1,21 @@
+# Keep the build context small and free of secrets and local data.
+.git
+node_modules
+.next
+.next-*
+coverage
+.DS_Store
+*.swp
+
+# Secrets and local configuration
+.env*
+!.env*.example
+
+# Local database copies and debug output (not part of the app)
+asrs_db.sql
+database/*.dump
+database/backups
+asrs-overview
+.context
+add-password-field.js
+promote-test-admin.js

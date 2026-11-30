@@ -1,4 +1,5 @@
 import { Worker } from 'node:worker_threads';
+import fs from 'node:fs';
 import path from 'node:path';
 
 const PRIMARY_KEYS = { user_type: 'user_type_id', user: 'user_id', session: 'session_id', initiative: 'initiative_id', initiative_member: 'member_id', field: 'field_id', field_options: 'field_option_id', form: 'form_id', form_version: 'form_version_id', form_questions: 'form_question_id', submission: 'submission_id', submission_value: 'submission_value_id', report_template: 'report_template_id', report_generation: 'report_generation_id', reports: 'id', surveys: 'id', qr_codes: 'qr_code_id', feature: 'feature_id', feature_access: 'feature_access_id', permission: 'permission_id', role_permission: 'role_permission_id', survey_distribution: 'distribution_id', category: 'category_id', initiative_category: 'initiative_category_id', initiative_budget: 'budget_id', initiative_budget_history: 'history_id', initiative_goal: 'goal_id', goal_progress_history: 'history_id', trend: 'trend_id', audit_log: 'audit_id', goal_edit_conflict: 'conflict_id' };
@@ -73,12 +74,99 @@ export function toPostgres(sql) {
 }
 
 const RESPONSE_BUFFER_BYTES = 8 * 1024 * 1024;
-const DEFAULT_TIMEOUT_MS = Number(process.env.PG_SYNC_TIMEOUT_MS) || 30000;
+// PostgreSQL cancels a statement that runs longer than PG_STATEMENT_TIMEOUT_MS,
+// so one slow query can't hold the server (which waits synchronously, see below).
+const DEFAULT_STATEMENT_TIMEOUT_MS = 15000;
+// The adapter's own wait (PG_SYNC_TIMEOUT_MS) defaults to the statement
+// timeout plus this margin, so a cancelled statement is reported as a
+// database error rather than an adapter timeout.
+const ADAPTER_TIMEOUT_MARGIN_MS = 5000;
+// TLS parameters in a connection string. pg replaces the whole `ssl` option
+// when the URL contains any of them, which would drop DATABASE_SSL_CA.
+const URL_TLS_PARAMS = ['ssl', 'sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'uselibpqcompat'];
+
+export function getStatementTimeoutMs(env = process.env) {
+  const configured = Number(env.PG_STATEMENT_TIMEOUT_MS);
+  return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_STATEMENT_TIMEOUT_MS;
+}
+
+/** How long a query may wait for the worker; always above the statement timeout. */
+export function getAdapterTimeoutMs(env = process.env) {
+  const statementTimeout = getStatementTimeoutMs(env);
+  const configured = Number(env.PG_SYNC_TIMEOUT_MS);
+  const minimum = statementTimeout + ADAPTER_TIMEOUT_MARGIN_MS;
+  if (Number.isFinite(configured) && configured > 0) {
+    if (configured < minimum) {
+      console.warn(`[postgres-sync] PG_SYNC_TIMEOUT_MS (${configured}) is not above PG_STATEMENT_TIMEOUT_MS; using ${minimum}.`);
+      return minimum;
+    }
+    return configured;
+  }
+  return minimum;
+}
+
+function stripUrlTlsParams(connectionString) {
+  try {
+    const url = new URL(connectionString);
+    for (const name of URL_TLS_PARAMS) url.searchParams.delete(name);
+    return url.toString();
+  } catch {
+    return connectionString;
+  }
+}
+
+/**
+ * Options for the pg Client in the worker: the statement timeout and TLS.
+ *
+ * TLS, either way verifying the server certificate:
+ * - DATABASE_SSL_CA names a CA bundle file (e.g. the Amazon RDS global
+ *   bundle). Any TLS parameters in DATABASE_URL are then removed, because pg
+ *   would otherwise let them replace this setting.
+ * - Or DATABASE_URL carries sslmode=verify-full&sslrootcert=/path/to/bundle.pem.
+ */
+export function buildClientOptions(connectionString, env = process.env) {
+  const options = { connectionString, statement_timeout: getStatementTimeoutMs(env) };
+  if (env.DATABASE_SSL_CA) {
+    let ca;
+    try {
+      ca = fs.readFileSync(env.DATABASE_SSL_CA, 'utf8');
+    } catch (error) {
+      throw new Error(`DATABASE_SSL_CA file is not readable: ${env.DATABASE_SSL_CA} (${error.code || error.message})`);
+    }
+    options.connectionString = stripUrlTlsParams(connectionString);
+    options.ssl = { ca, rejectUnauthorized: true };
+  }
+  return options;
+}
+
+/**
+ * A production server must reach the database over TLS. Passes when
+ * DATABASE_SSL_CA is set (buildClientOptions then uses TLS whatever the URL
+ * says), when DATABASE_URL asks for TLS with sslmode=require, verify-ca or
+ * verify-full (pg verifies the certificate for all three, against
+ * sslrootcert or Node's default CAs, so RDS needs sslrootcert), or when
+ * DATABASE_SSL_DISABLED=true opts out (e.g. a database on the same host).
+ * Not checked during `next build`, which loads route modules without serving
+ * requests.
+ */
+export function assertDatabaseTls(connectionString, env = process.env) {
+  if (env.NODE_ENV !== 'production' || env.NEXT_PHASE === 'phase-production-build') return;
+  if (env.DATABASE_SSL_DISABLED === 'true' || env.DATABASE_SSL_CA) return;
+  if (/[?&]sslmode=(require|verify-ca|verify-full)(&|$)/i.test(String(connectionString))) return;
+  throw new Error(
+    'DATABASE_URL does not use TLS. Set DATABASE_SSL_CA to the CA bundle path, add sslmode=verify-full&sslrootcert=<bundle path> to DATABASE_URL, or set DATABASE_SSL_DISABLED=true.'
+  );
+}
 
 /**
  * Synchronous PostgreSQL client: each query is posted to a worker thread that
  * owns the pg connection, and the calling thread blocks (Atomics.wait) until
  * the worker writes the JSON response into a shared buffer.
+ *
+ * Deployment note: while a query runs, the whole Node process waits, and each
+ * process has one connection. Run several small app containers (e.g. ECS
+ * tasks behind a load balancer) rather than a few large ones, and keep the
+ * statement timeout (PG_STATEMENT_TIMEOUT_MS) short.
  *
  * The wait has a timeout so a stuck or crashed worker can't hang the server
  * forever; a worker that timed out or exited is replaced on the next query,
@@ -89,9 +177,11 @@ const DEFAULT_TIMEOUT_MS = Number(process.env.PG_SYNC_TIMEOUT_MS) || 30000;
 export class PostgresSyncDatabase {
   constructor(connectionString = process.env.DATABASE_URL, options = {}) {
     if (!connectionString) throw new Error('DATABASE_URL must be set to use PostgreSQL.');
+    assertDatabaseTls(connectionString);
     this.connectionString = connectionString;
+    this.clientOptions = buildClientOptions(connectionString);
     this.workerPath = options.workerPath || path.join(process.cwd(), 'scripts', 'postgres-sync-worker.cjs');
-    this.timeoutMs = options.timeoutMs || DEFAULT_TIMEOUT_MS;
+    this.timeoutMs = options.timeoutMs || getAdapterTimeoutMs();
     this.worker = null;
     this.spawnWorker();
   }
@@ -101,7 +191,7 @@ export class PostgresSyncDatabase {
     this.signal = new Int32Array(this.buffer, 0, 2);
     this.bytes = new Uint8Array(this.buffer, 8);
     const worker = new Worker(this.workerPath, {
-      workerData: { connectionString: this.connectionString, responseBuffer: this.buffer },
+      workerData: { connectionString: this.connectionString, clientOptions: this.clientOptions, responseBuffer: this.buffer },
     });
     worker.unref();
     // Runs whenever the event loop gets a turn; the next query then starts a new worker.
@@ -155,5 +245,26 @@ export class PostgresSyncDatabase {
   }
   exec(sql) { this.query(sql); }
   pragma() {}
-  transaction(fn) { return (...args) => { this.query('BEGIN'); try { const result = fn(...args); this.query('COMMIT'); return result; } catch (error) { try { this.query('ROLLBACK'); } catch {} throw error; } }; }
+  transaction(fn) {
+    return (...args) => {
+      this.query('BEGIN');
+      let result;
+      try {
+        result = fn(...args);
+      } catch (error) {
+        try { this.query('ROLLBACK'); } catch {}
+        throw error;
+      }
+      // PostgreSQL answers COMMIT on a transaction that already failed (a
+      // statement error that fn caught) with ROLLBACK instead of an error.
+      // Report that, so callers never treat discarded writes as saved.
+      const commit = this.query('COMMIT');
+      if (commit.command === 'ROLLBACK') {
+        const error = new Error('The transaction was rolled back because a statement in it failed.');
+        error.code = 'TRANSACTION_ROLLED_BACK';
+        throw error;
+      }
+      return result;
+    };
+  }
 }

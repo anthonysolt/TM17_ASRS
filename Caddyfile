@@ -1,0 +1,35 @@
+# Caddy in front of the app containers: obtains and renews the HTTPS
+# certificate automatically (Let's Encrypt), redirects HTTP to HTTPS, and
+# spreads requests over the app containers.
+#
+# SITE_ADDRESS and ACME_EMAIL come from the .env file next to docker-compose.yml.
+# The domain's DNS A record must point at this server, with ports 80 and 443
+# open, before the first start.
+{
+	email {$ACME_EMAIL}
+}
+
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# Outer cap on request bodies. The app enforces smaller limits per route
+	# (BODY_LIMITS in src/lib/api/http.js); the largest is the 10 MB admin import.
+	request_body {
+		max_size 11MB
+	}
+
+	reverse_proxy {
+		# "app" resolves to every app container on the Compose network.
+		dynamic a {
+			name app
+			port 3000
+			refresh 5s
+		}
+		lb_policy least_conn
+		# While a container restarts (deploys), retry another one instead of failing.
+		lb_try_duration 10s
+		fail_duration 30s
+	}
+	# Caddy sets X-Forwarded-For to the client's address (and drops any value
+	# the client sent), so the app uses TRUSTED_PROXY_COUNT=1.
+}

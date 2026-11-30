@@ -47,6 +47,6 @@ export async function GET(request, { params }) {
     return NextResponse.json({ rows: stored, total: stored.length, source: 'snapshot' });
   } catch (error) {
     console.error('Error loading report rows:', error);
-    return NextResponse.json({ error: 'Failed to load report rows', details: error.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to load report rows' }, { status: 500 });
   }
 }

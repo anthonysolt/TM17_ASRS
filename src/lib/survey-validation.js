@@ -1,4 +1,5 @@
 import { validateFieldValue, resolveValidationRules } from './field-validation';
+import { HttpError } from '@/lib/api/http';
 
 // Lightweight survey payload validation and sanitization
 function isPlainObject(v) {
@@ -30,10 +31,10 @@ function sanitizeValue(v, depth = 0) {
 // Responses are anonymous and identified by their submission id, so any
 // `name` / `email` sent by older clients is ignored.
 export function validateAndCleanSurvey(body) {
-  if (!isPlainObject(body)) throw new Error('Invalid payload');
+  if (!isPlainObject(body)) throw new HttpError(400, 'Invalid survey payload');
 
   const responses = body.responses;
-  if (!isPlainObject(responses)) throw new Error('Missing or invalid `responses` object');
+  if (!isPlainObject(responses)) throw new HttpError(400, 'Missing or invalid `responses` object');
 
   const cleanedResponses = {};
   const keys = Object.keys(responses).slice(0, 500);

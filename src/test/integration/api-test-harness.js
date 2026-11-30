@@ -19,6 +19,8 @@ export function createTestDb() {
       last_name TEXT,
       email TEXT NOT NULL UNIQUE,
       password TEXT,
+      phone_number TEXT,
+      profile_picture TEXT,
       verified INTEGER NOT NULL DEFAULT 1,
       verification_token TEXT,
       token_expires_at TEXT,
@@ -76,6 +78,22 @@ export function createTestDb() {
       UNIQUE(submission_id, form_question_id),
       FOREIGN KEY (submission_id) REFERENCES submission(submission_id) ON DELETE CASCADE,
       FOREIGN KEY (form_question_id) REFERENCES form_questions(form_question_id)
+    );
+
+    CREATE TABLE goal_progress_history (
+      history_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      goal_id INTEGER NOT NULL,
+      initiative_id INTEGER NOT NULL,
+      recorded_value REAL NOT NULL,
+      target_value REAL NOT NULL,
+      score REAL NOT NULL,
+      recorded_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE goal_sync_state (
+      initiative_id INTEGER PRIMARY KEY,
+      dirty_since TEXT,
+      last_synced_at TEXT
     );
 
     CREATE TABLE initiative_goal (

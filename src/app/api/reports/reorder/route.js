@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db, initializeDatabase } from '@/lib/db';
 import { requirePermission } from '@/lib/auth/server-auth';
+import { readJson, toErrorResponse } from '@/lib/api/http';
 
 // PUT - Bulk-update display_order for reports
 // Body: { order: [{ id: 1, display_order: 0 }, { id: 5, display_order: 1 }, ...] }
@@ -9,7 +10,7 @@ export async function PUT(request) {
     initializeDatabase();
     const auth = requirePermission(request, db, 'reports.create');
     if (auth.error) return auth.error;
-    const { order } = await request.json();
+    const { order } = await readJson(request);
 
     if (!Array.isArray(order) || order.length === 0) {
       return NextResponse.json(
@@ -28,9 +29,11 @@ export async function PUT(request) {
 
     return NextResponse.json({ success: true });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error reordering reports:', error);
     return NextResponse.json(
-      { error: 'Failed to reorder reports', details: error.message },
+      { error: 'Failed to reorder reports' },
       { status: 500 }
     );
   }

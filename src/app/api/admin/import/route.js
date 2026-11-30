@@ -4,6 +4,8 @@ import Papa from 'papaparse';
 import { getServiceContainer } from '@/lib/container/service-container';
 import { requirePermission } from '@/lib/auth/server-auth';
 import { logAudit } from '@/lib/audit';
+import { BODY_LIMITS, readJson, toErrorResponse } from '@/lib/api/http';
+import { invalidateSurveyDefinitions } from '@/lib/surveys/definition-cache';
 
 const MAX_ROWS = 5000;
 
@@ -219,9 +221,12 @@ function validateRow(row, schema, columnMapping, db, rowIndex) {
           errors.push(`Row ${rowIndex + 1}: "${dbCol}" references ${refTable}(${id}) which does not exist`);
           continue;
         }
-      } catch {
-        // If the referenced table isn't in our whitelist (e.g. 'user', 'form'),
-        // just validate it's a number and trust the FK constraint
+      } catch (err) {
+        // The reference couldn't be checked (e.g. a lost connection): refuse
+        // the row rather than import data that wasn't validated.
+        console.error(`/api/admin/import: could not check ${refTable}(${id}):`, err);
+        errors.push(`Row ${rowIndex + 1}: "${dbCol}" could not be checked against ${refTable}; try again`);
+        continue;
       }
       mapped[dbCol] = id;
     } else {
@@ -242,11 +247,13 @@ function validateRow(row, schema, columnMapping, db, rowIndex) {
   return { mapped, errors };
 }
 
+// validRows: [{ values, rowNumber }], rowNumber being the row's 1-based
+// position in the uploaded file.
 function insertRows(db, table, schema, validRows, conflictMode) {
   const results = { inserted: 0, updated: 0, skipped: 0, errors: [] };
   if (validRows.length === 0) return results;
 
-  const columns = Object.keys(validRows[0]);
+  const columns = Object.keys(validRows[0].values);
   const placeholders = columns.map(() => '?').join(', ');
   const colList = columns.map((c) => `"${c}"`).join(', ');
 
@@ -266,24 +273,31 @@ function insertRows(db, table, schema, validRows, conflictMode) {
 
   const stmt = db.prepare(sql);
 
+  // In "fail" mode the first failing row aborts the whole import. Otherwise
+  // each row runs inside a savepoint: in PostgreSQL a failed statement
+  // aborts the surrounding transaction, so without one every later row (and
+  // the final COMMIT) would fail too and nothing would be saved.
   const runAll = db.transaction((rows) => {
-    for (let i = 0; i < rows.length; i++) {
-      const values = columns.map((c) => rows[i][c] ?? null);
+    for (const { values: row, rowNumber } of rows) {
+      const values = columns.map((c) => row[c] ?? null);
+      if (conflictMode === 'fail') {
+        stmt.run(...values);
+        results.inserted++;
+        continue;
+      }
+      db.prepare('SAVEPOINT import_row').run();
       try {
         const info = stmt.run(...values);
+        db.prepare('RELEASE SAVEPOINT import_row').run();
         if (conflictMode === 'skip' && info.changes === 0) {
           results.skipped++;
-        } else if (conflictMode === 'upsert' && schema.uniqueKey) {
-          // SQLite doesn't distinguish insert vs update in ON CONFLICT DO UPDATE
-          results.inserted++;
         } else {
           results.inserted++;
         }
       } catch (err) {
-        if (conflictMode === 'fail') {
-          throw err;
-        }
-        results.errors.push(`Row ${i + 1}: ${err.message}`);
+        db.prepare('ROLLBACK TO SAVEPOINT import_row').run();
+        db.prepare('RELEASE SAVEPOINT import_row').run();
+        results.errors.push(`Row ${rowNumber}: ${err.message}`);
         results.skipped++;
       }
     }
@@ -312,6 +326,8 @@ export async function GET(request) {
 
     return NextResponse.json({ success: true, tables });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('/api/admin/import GET error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
@@ -330,7 +346,7 @@ export async function POST(request) {
       return NextResponse.json({ error: 'action must be "preview" or "execute"' }, { status: 400 });
     }
 
-    const body = await request.json();
+    const body = await readJson(request, { maxBytes: BODY_LIMITS.import });
     const { table, fileContent, fileType, conflictMode, columnMapping } = body;
 
     if (!table || !TABLE_SCHEMAS[table]) {
@@ -438,7 +454,7 @@ export async function POST(request) {
           }, { status: 400 });
         }
       } else {
-        validRows.push(mapped);
+        validRows.push({ values: mapped, rowNumber: i + 1 });
       }
     }
 
@@ -447,15 +463,23 @@ export async function POST(request) {
     try {
       insertResult = insertRows(db, table, schema, validRows, conflictMode);
     } catch (err) {
+      console.error('/api/admin/import insert failed:', err);
+      // A constraint violation (PostgreSQL SQLSTATE class 23, SQLite
+      // SQLITE_CONSTRAINT_*) is a data problem the admin can fix, so its
+      // message is shown; anything else stays generic.
+      const code = String(err?.code || '');
+      const isConstraint = /^23/.test(code) || /CONSTRAINT/.test(code);
       return NextResponse.json({
         success: false,
-        error: `Insert failed: ${err.message}`,
+        error: isConstraint ? `Insert failed: ${err.message}` : 'Insert failed. No rows were imported.',
         inserted: 0,
         skipped: 0,
         errors: 1,
-      }, { status: 500 });
+      }, { status: isConstraint ? 422 : 500 });
     }
 
+    // Survey takers must see this change (see definition-cache.js).
+    invalidateSurveyDefinitions();
     logAudit(db, {
       event: 'import.executed',
       userEmail: auth.user.email,
@@ -480,6 +504,8 @@ export async function POST(request) {
       validationErrors: [...allErrors, ...insertResult.errors],
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('/api/admin/import POST error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }

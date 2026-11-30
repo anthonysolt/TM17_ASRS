@@ -370,7 +370,8 @@ describe('/api/surveys/templates/:id PUT question editing', () => {
       { id: fieldId, question: 'Typed question', type: 'number', required: true },
     ]);
 
-    expect(response.status).toBe(500);
+    // A validation failure: 400 with the message shown to the user.
+    expect(response.status).toBe(400);
     expect((await response.json()).error).toMatch(/cannot be changed/);
     expect(state.db.prepare(
       'SELECT COUNT(*) AS c FROM form_version WHERE form_id = ?'

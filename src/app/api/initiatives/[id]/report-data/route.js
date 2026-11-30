@@ -143,7 +143,7 @@ export async function GET(request, { params }) {
   } catch (error) {
     console.error('Error fetching report data:', error);
     return NextResponse.json(
-      { error: 'Failed to fetch report data', details: error.message },
+      { error: 'Failed to fetch report data' },
       { status: 500 }
     );
   }

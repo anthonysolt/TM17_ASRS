@@ -5,8 +5,10 @@ import {
   getSessionTokenFromRequest,
   requireAccess,
   requireAuth,
+  requireAnyPermission,
   requirePermission,
   revokeSessionByToken,
+  revokeUserSessions,
   SESSION_COOKIE_NAME,
   CSRF_COOKIE_NAME,
 } from '@/lib/auth/server-auth';
@@ -274,5 +276,59 @@ describe('server-auth helper', () => {
     });
     const auth = requirePermission(req, db, 'users.manage', { requireCsrf: false });
     expect(auth.error.status).toBe(403);
+  });
+
+  // ── test-mode bypass guard ──
+
+  test('NODE_ENV=test outside Vitest does not bypass authentication', () => {
+    process.env.NODE_ENV = 'test';
+    vi.stubEnv('VITEST', '');
+    try {
+      const db = mockDbForSession(null);
+      const req = new Request('http://localhost:3000/api/x');
+      expect(requireAuth(req, db, { requireCsrf: false }).error.status).toBe(401);
+      expect(requireAccess(req, db, { requireCsrf: false }).error.status).toBe(401);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  // ── requireAnyPermission / revokeUserSessions ──
+
+  function sessionRow(permissionKeys) {
+    const row = {
+      session_id: 5, user_id: 9, csrf_token: 'c', verified: 1, user_type: 'public', access_rank: 10,
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      absolute_expires_at: new Date(Date.now() + 60_000).toISOString(),
+      last_seen_at: new Date().toISOString(),
+    };
+    return {
+      prepare: vi.fn((sql) => {
+        if (sql.includes('WHERE s.token_hash = ?')) return { get: vi.fn(() => row) };
+        if (sql.includes('FROM role_permission')) return { all: vi.fn(() => permissionKeys.map((key) => ({ key }))) };
+        return { get: vi.fn(), run: vi.fn(), all: vi.fn(() => []) };
+      }),
+    };
+  }
+
+  test('requireAnyPermission accepts any listed permission and refuses others', () => {
+    process.env.NODE_ENV = 'development';
+    const req = new Request('http://localhost:3000/api/x', { headers: { cookie: `${SESSION_COOKIE_NAME}=tok` } });
+
+    expect(requireAnyPermission(req, sessionRow(['surveys.take']), ['reporting.view', 'goals.manage'], { requireCsrf: false }).error.status).toBe(403);
+    expect(requireAnyPermission(req, sessionRow(['goals.manage']), ['reporting.view', 'goals.manage'], { requireCsrf: false }).user.user_id).toBe(9);
+  });
+
+  test('revokeUserSessions revokes all sessions or keeps the current one', () => {
+    const run = vi.fn();
+    const db = { prepare: vi.fn(() => ({ run })) };
+
+    revokeUserSessions(db, 9);
+    expect(db.prepare.mock.calls[0][0]).not.toContain('session_id <>');
+    expect(run).toHaveBeenLastCalledWith(9);
+
+    revokeUserSessions(db, 9, { exceptSessionId: 5 });
+    expect(db.prepare.mock.calls[1][0]).toContain('session_id <>');
+    expect(run).toHaveBeenLastCalledWith(9, 5);
   });
 });

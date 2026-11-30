@@ -30,7 +30,7 @@ export async function GET(request, { params }) {
   } catch (error) {
     console.error('Error fetching trend data:', error);
     return NextResponse.json(
-      { error: 'Failed to fetch trend data', details: error.message },
+      { error: 'Failed to fetch trend data' },
       { status: 500 }
     );
   }

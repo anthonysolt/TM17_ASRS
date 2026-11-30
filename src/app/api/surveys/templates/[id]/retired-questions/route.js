@@ -12,6 +12,7 @@ import {
   listRetiredQuestions,
   QuestionNotRetiredError,
 } from '@/lib/forms/retired-questions';
+import { invalidateSurveyDefinitions } from '@/lib/surveys/definition-cache';
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -52,6 +53,8 @@ export async function DELETE(request, context) {
     const result = db.transaction(() => deleteRetiredQuestion(db, form.form_id, rootFieldId))();
     if (!result) return json({ error: 'Question not found on this survey' }, 404);
 
+    // Survey takers must see this change (see definition-cache.js).
+    invalidateSurveyDefinitions();
     logAudit(db, {
       event: 'survey.question_deleted',
       userEmail: auth.user.email,

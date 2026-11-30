@@ -1,5 +1,7 @@
 import { getFixedOptionDetails, hasFixedOptions } from '@/lib/forms/fixed-options';
 import { toDbFieldType } from '@/lib/forms/field-types';
+// Validation failures are HttpError(400) so routes can show the message to the user.
+import { HttpError } from '@/lib/api/http';
 
 const OPTION_TYPES = new Set(['select', 'radio', 'choice', 'checkbox', 'multiselect', 'likert_agreement', 'likert_good_bad', 'likert_like_dislike', 'yesno']);
 
@@ -28,12 +30,12 @@ function normalizeQuestion(question) {
 }
 
 function validateQuestion(question) {
-  if (!question.label) throw new Error('Every question must have question text');
+  if (!question.label) throw new HttpError(400, 'Every question must have question text');
   if (question.isCoreQuestion && question.isInitiativeSpecific) {
-    throw new Error('A question cannot be both a core question and an initiative question');
+    throw new HttpError(400, 'A question cannot be both a core question and an initiative question');
   }
   if (OPTION_TYPES.has(question.uiType) && question.options.length === 0) {
-    throw new Error(`Question "${question.label}" must have at least one answer option`);
+    throw new HttpError(400, `Question "${question.label}" must have at least one answer option`);
   }
 }
 
@@ -336,7 +338,7 @@ function createVersionedRevision(db, form, body, userId, currentVersion, current
 
 function updateFormMetadata(db, form, body, userId, now) {
   const title = body.title === undefined ? form.form_name : String(body.title).trim();
-  if (!title) throw new Error('Form title is required');
+  if (!title) throw new HttpError(400, 'Form title is required');
   const description = body.description === undefined ? form.description : String(body.description || '').trim();
   const initiativeId = body.initiative_id === undefined ? form.initiative_id : Number(body.initiative_id);
   const published = body.published !== undefined
@@ -358,7 +360,7 @@ function updateFormMetadata(db, form, body, userId, now) {
 export function createFormRevision(db, form, body, userId = null) {
   const currentVersion = getCurrentVersion(db, form.form_id);
   if (!currentVersion) throw new Error('Form has no version to revise');
-  if (body.title !== undefined && !String(body.title).trim()) throw new Error('Form title is required');
+  if (body.title !== undefined && !String(body.title).trim()) throw new HttpError(400, 'Form title is required');
 
   const currentQuestions = loadCurrentQuestions(db, form.form_id, currentVersion.form_version_id);
   // Without a questions list only the form's details are being edited.
@@ -381,7 +383,7 @@ export function createFormRevision(db, form, body, userId = null) {
   requestedQuestions.forEach(question => {
     const source = question.fieldId ? currentByFieldId.get(question.fieldId) : null;
     if (source && question.uiType !== fieldDisplayType(source)) {
-      throw new Error(`The type of "${source.field_label}" cannot be changed. Remove it and add a new question instead.`);
+      throw new HttpError(400, `The type of "${source.field_label}" cannot be changed. Remove it and add a new question instead.`);
     }
   });
 

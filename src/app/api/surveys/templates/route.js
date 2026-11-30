@@ -5,6 +5,8 @@ import { deleteFormAndFields } from '@/lib/forms/delete-form';
 import { getFixedOptionDetails, hasFixedOptions } from '@/lib/forms/fixed-options';
 import { toDbFieldType } from '@/lib/forms/field-types';
 import { isUnchangedLibraryQuestion } from '@/lib/forms/create-form-revision';
+import { BODY_LIMITS, HttpError, readJson, serverError, toErrorResponse } from '@/lib/api/http';
+import { getCachedSurveyDefinition, invalidateSurveyDefinitions, isCacheableSurveyRequest } from '@/lib/surveys/definition-cache';
 
 function resolveRules(fieldRulesJson, formFieldRulesJson) {
   const base = fieldRulesJson ? JSON.parse(fieldRulesJson) : null;
@@ -13,7 +15,8 @@ function resolveRules(fieldRulesJson, formFieldRulesJson) {
   return { ...base, ...override };
 }
 
-export async function GET() {
+// Every published survey with its current questions and options.
+function loadPublishedSurveys() {
   // Query all forms (survey templates)
   const forms = db.prepare(`
     SELECT form_id AS id, form_name AS title, description, created_at,
@@ -71,6 +74,14 @@ export async function GET() {
       published: !!form.published
     };
   });
+  return surveys;
+}
+
+export async function GET(request) {
+  // Anonymous visitors get it from the survey definition cache; staff pages read the database.
+  const surveys = isCacheableSurveyRequest(request)
+    ? getCachedSurveyDefinition('published-surveys', loadPublishedSurveys)
+    : loadPublishedSurveys();
   return new Response(JSON.stringify(surveys), { status: 200, headers: { "Content-Type": "application/json" } });
 }
 
@@ -79,7 +90,7 @@ export async function POST(request) {
     const auth = requirePermission(request, db, 'forms.create');
     if (auth.error) return auth.error;
 
-    const body = await request.json();
+    const body = await readJson(request, { maxBytes: BODY_LIMITS.form });
     const { title, description, questions, initiative_id } = body || {};
     const effectiveInitiativeId = initiative_id || 1;
     if (!title || !Array.isArray(questions)) {
@@ -144,7 +155,7 @@ export async function POST(request) {
         const isCoreQuestion = textObj.is_core_question ? 1 : 0;
         const isInitiativeSpecific = textObj.is_initiative_specific ? 1 : 0;
         if (isCoreQuestion && isInitiativeSpecific) {
-          throw new Error('A question cannot be both a core question and an initiative question');
+          throw new HttpError(400, 'A question cannot be both a core question and an initiative question');
         }
         const scope = isCoreQuestion ? 'common' : (isInitiativeSpecific ? 'initiative_specific' : (textObj.scope || 'common'));
         const fieldInitiativeId = isInitiativeSpecific || scope === 'initiative_specific' ? effectiveInitiativeId : null;
@@ -219,6 +230,8 @@ export async function POST(request) {
     // Execute the transaction
     const newSurvey = createSurvey();
 
+    // Survey takers must see this change (see definition-cache.js).
+    invalidateSurveyDefinitions();
     logAudit(db, {
       event: 'form.created',
       userEmail: auth.user.email,
@@ -229,8 +242,10 @@ export async function POST(request) {
 
     return new Response(JSON.stringify(newSurvey), { status: 201, headers: { "Content-Type": "application/json" } });
   } catch (err) {
+    const httpError = toErrorResponse(err);
+    if (httpError) return httpError;
     console.error('[surveys/templates POST] Error:', err);
-    return new Response(JSON.stringify({ error: err.message || String(err) }), { status: 500, headers: { "Content-Type": "application/json" } });
+    return serverError('/api/surveys/templates', err);
   }
 }
 
@@ -285,6 +300,8 @@ export async function DELETE(request) {
 
     deleteTx(templateId);
 
+    // Survey takers must see this change (see definition-cache.js).
+    invalidateSurveyDefinitions();
     logAudit(db, {
       event: 'form.deleted',
       userEmail: auth.user.email,
@@ -298,9 +315,11 @@ export async function DELETE(request) {
       { status: 200, headers: { 'Content-Type': 'application/json' } }
     );
   } catch (err) {
+    const httpError = toErrorResponse(err);
+    if (httpError) return httpError;
     console.error('[surveys/templates DELETE] Error:', err);
     return new Response(
-      JSON.stringify({ error: 'Failed to delete template', message: err.message || String(err) }),
+      JSON.stringify({ error: 'Failed to delete template' }),
       { status: 500, headers: { 'Content-Type': 'application/json' } }
     );
   }

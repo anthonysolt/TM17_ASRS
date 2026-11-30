@@ -9,6 +9,8 @@ import { NextResponse } from 'next/server';
 import { getServiceContainer } from '@/lib/container/service-container';
 import EVENTS from '@/lib/events/event-types';
 import { requirePermission } from '@/lib/auth/server-auth';
+import { BODY_LIMITS, getClientIp, readJson, toErrorResponse } from '@/lib/api/http';
+import { enforceRateLimits } from '@/lib/rate-limit';
 
 // ══════════════════════════════════════════════════════════════════════════
 // POST /api/qr-codes/scan
@@ -50,7 +52,10 @@ export async function POST(request) {
     // ─────────────────────────────────────────────────────────────────────
     // STEP 1: Parse Request Body and Headers
     // ─────────────────────────────────────────────────────────────────────
-    const body = await request.json();
+    const limited = enforceRateLimits(db, [['qrScanIp', getClientIp(request)]]);
+    if (limited) return limited;
+
+    const body = await readJson(request, { maxBytes: BODY_LIMITS.small });
     const { qrCodeKey, convertedToSubmission } = body;
 
     // Validate required field
@@ -85,7 +90,6 @@ export async function POST(request) {
       return NextResponse.json(
         {
           error: 'QR code not found',
-          details: `No QR code exists with key: ${qrCodeKey}`
         },
         { status: 404 }
       );
@@ -149,6 +153,8 @@ export async function POST(request) {
     });
 
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     // ─────────────────────────────────────────────────────────────────────
     // ERROR HANDLING
     // ─────────────────────────────────────────────────────────────────────
@@ -156,8 +162,7 @@ export async function POST(request) {
 
     return NextResponse.json(
       {
-        error: 'Failed to record QR code scan',
-        details: error.message
+        error: 'Failed to record QR code scan'
       },
       { status: 500 }
     );
@@ -300,8 +305,7 @@ export async function GET(request) {
 
     return NextResponse.json(
       {
-        error: 'Failed to retrieve scan statistics',
-        details: error.message
+        error: 'Failed to retrieve scan statistics'
       },
       { status: 500 }
     );

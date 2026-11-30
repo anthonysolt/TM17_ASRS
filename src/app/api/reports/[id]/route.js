@@ -26,7 +26,7 @@ export async function GET(request, { params }) {
   } catch (error) {
     console.error('Error fetching report:', error);
     return NextResponse.json(
-      { error: 'Failed to fetch report', details: error.message },
+      { error: 'Failed to fetch report' },
       { status: 500 }
     );
   }

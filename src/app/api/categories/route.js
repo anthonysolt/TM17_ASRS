@@ -2,6 +2,7 @@ import { db, initializeDatabase } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { requirePermission } from '@/lib/auth/server-auth';
 import { logAudit } from '@/lib/audit';
+import { readJson, toErrorResponse } from '@/lib/api/http';
 
 const MAX_CATEGORIES = 7;
 
@@ -25,9 +26,11 @@ export async function GET(request) {
       total: categories.length,
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error fetching categories:', error);
     return NextResponse.json(
-      { error: 'Failed to fetch categories', details: error.message },
+      { error: 'Failed to fetch categories' },
       { status: 500 }
     );
   }
@@ -44,7 +47,7 @@ export async function POST(request) {
     const auth = requirePermission(request, db, 'initiatives.manage');
     if (auth.error) return auth.error;
 
-    const body = await request.json();
+    const body = await readJson(request);
     const { category_name, description } = body;
 
     // Validate required field
@@ -115,9 +118,11 @@ export async function POST(request) {
       { status: 201 }
     );
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error creating category:', error);
     return NextResponse.json(
-      { error: 'Failed to create category', details: error.message },
+      { error: 'Failed to create category' },
       { status: 500 }
     );
   }

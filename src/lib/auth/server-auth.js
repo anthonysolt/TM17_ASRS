@@ -13,6 +13,15 @@ function isProduction() {
   return process.env.NODE_ENV === 'production';
 }
 
+/**
+ * The unit tests skip session checks and act as an admin. That shortcut is
+ * only taken inside Vitest (which sets VITEST), so a deployed server with a
+ * mistaken NODE_ENV=test still requires a real session.
+ */
+export function isTestAuthBypassEnabled() {
+  return process.env.NODE_ENV === 'test' && Boolean(process.env.VITEST);
+}
+
 function parseCookies(request) {
   const raw = request.headers.get('cookie') || '';
   const out = {};
@@ -141,7 +150,7 @@ function assertCsrf(request, session, cookieCsrf) {
 export function requireAccess(request, db, options = {}) {
   const { minAccessRank = 10, requireCsrf = true } = options;
 
-  if (process.env.NODE_ENV === 'test') {
+  if (isTestAuthBypassEnabled()) {
     return {
       user: {
         user_id: 1,
@@ -187,6 +196,20 @@ export function requireAccess(request, db, options = {}) {
     },
     session,
   };
+}
+
+/**
+ * Revokes every active session of a user, optionally keeping one (the
+ * caller's own session after they change their own password or email).
+ */
+export function revokeUserSessions(db, userId, { exceptSessionId = null } = {}) {
+  if (exceptSessionId != null) {
+    db.prepare('UPDATE session SET revoked_at = datetime(\'now\') WHERE user_id = ? AND revoked_at IS NULL AND session_id <> ?')
+      .run(Number(userId), Number(exceptSessionId));
+  } else {
+    db.prepare('UPDATE session SET revoked_at = datetime(\'now\') WHERE user_id = ? AND revoked_at IS NULL')
+      .run(Number(userId));
+  }
 }
 
 export function revokeSessionByToken(db, token) {
@@ -272,7 +295,7 @@ const ALL_PERMISSIONS = [
 export function requireAuth(request, db, options = {}) {
   const { requireCsrf = true } = options;
 
-  if (process.env.NODE_ENV === 'test') {
+  if (isTestAuthBypassEnabled()) {
     return {
       user: {
         user_id: 1,
@@ -319,6 +342,27 @@ export function requirePermission(request, db, permissionKey, options = {}) {
   if (auth.error) return auth;
 
   if (!auth.user.permissions.includes(permissionKey)) {
+    return { error: forbidden('Forbidden: insufficient permissions') };
+  }
+
+  return auth;
+}
+
+/**
+ * Staff permissions whose pages list initiatives. Reading initiatives needs
+ * one of them; self-registered public accounts (surveys.take only) can't.
+ */
+export const INITIATIVE_READ_PERMISSIONS = [
+  'initiatives.manage', 'reporting.view', 'reports.create', 'forms.create',
+  'surveys.distribute', 'goals.manage', 'budgets.manage', 'performance.view',
+];
+
+/** Like requirePermission, but any one of permissionKeys is enough. */
+export function requireAnyPermission(request, db, permissionKeys, options = {}) {
+  const auth = requireAuth(request, db, options);
+  if (auth.error) return auth;
+
+  if (!permissionKeys.some((key) => auth.user.permissions.includes(key))) {
     return { error: forbidden('Forbidden: insufficient permissions') };
   }
 

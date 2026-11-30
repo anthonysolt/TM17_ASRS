@@ -10,6 +10,7 @@ import { db, initializeDatabase } from '@/lib/db';
 import QRCode from 'qrcode';
 import crypto from 'crypto';
 import { requirePermission } from '@/lib/auth/server-auth';
+import { readJson, toErrorResponse } from '@/lib/api/http';
 
 // ──────────────────────────────────────────────────────────────────────────
 // INITIALIZE DATABASE
@@ -114,7 +115,7 @@ export async function POST(request) {
     // ─────────────────────────────────────────────────────────────────────
     // STEP 1: Parse and Validate Request Body
     // ─────────────────────────────────────────────────────────────────────
-    const body = await request.json();
+    const body = await readJson(request);
     const {
       qrType,      // Type: 'survey', 'report', or 'survey_template'
       targetId,    // ID of the entity this QR code links to
@@ -280,6 +281,8 @@ export async function POST(request) {
     });
 
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     // ─────────────────────────────────────────────────────────────────────
     // ERROR HANDLING
     // ─────────────────────────────────────────────────────────────────────
@@ -300,8 +303,7 @@ export async function POST(request) {
     // Generic error response
     return NextResponse.json(
       {
-        error: 'Failed to generate QR code',
-        details: error.message
+        error: 'Failed to generate QR code'
       },
       { status: 500 }
     );

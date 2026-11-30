@@ -4,13 +4,13 @@ const hashPasswordMock = vi.hoisted(() => vi.fn(() => 'hashed_pw'));
 
 vi.mock('@/lib/container/service-container', () => ({
   getServiceContainer: () => ({
-    db: { prepare: prepareMock },
+    db: { prepare: prepareMock, transaction: (fn) => fn },
     eventBus: { publish: publishMock },
     clock: { nowIso: () => '2026-03-05T00:00:00.000Z' },
   }),
 }));
 
-vi.mock('@/lib/auth/passwords', () => ({ hashPassword: hashPasswordMock }));
+vi.mock('@/lib/auth/passwords', async (importOriginal) => ({ ...(await importOriginal()), hashPasswordAsync: hashPasswordMock }));
 
 import { GET, POST } from '@/app/api/auth/verify/route';
 

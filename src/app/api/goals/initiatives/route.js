@@ -19,7 +19,7 @@ export async function GET(request) {
   } catch (error) {
     console.error('Error fetching initiatives:', error);
     return NextResponse.json(
-      { error: 'Failed to fetch initiatives', details: error.message },
+      { error: 'Failed to fetch initiatives' },
       { status: 500 }
     );
   }

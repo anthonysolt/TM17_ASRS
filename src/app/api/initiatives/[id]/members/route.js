@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getServiceContainer } from '@/lib/container/service-container';
 import { requirePermission } from '@/lib/auth/server-auth';
+import { readJson, toErrorResponse } from '@/lib/api/http';
 
 export async function GET(request, { params }) {
   try {
@@ -97,6 +98,8 @@ export async function GET(request, { params }) {
       anonymousSubmissions: submissionStats?.anonymous_submissions || 0,
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('GET /api/initiatives/[id]/members error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
@@ -110,7 +113,7 @@ export async function POST(request, { params }) {
 
     const { id } = await params;
     const initiativeId = Number(id);
-    const body = await request.json();
+    const body = await readJson(request);
     const { email, role } = body;
 
     if (!email || typeof email !== 'string') {
@@ -149,6 +152,8 @@ export async function POST(request, { params }) {
       },
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('POST /api/initiatives/[id]/members error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
@@ -179,6 +184,8 @@ export async function DELETE(request, { params }) {
 
     return NextResponse.json({ success: true });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('DELETE /api/initiatives/[id]/members error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }

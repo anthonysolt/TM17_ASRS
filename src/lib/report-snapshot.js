@@ -89,6 +89,44 @@ export function normalizeSnapshot(rawSnapshot) {
   };
 }
 
+function pick(source, keys) {
+  const out = {};
+  for (const key of keys) {
+    if (source[key] !== undefined) out[key] = source[key];
+  }
+  return out;
+}
+
+/**
+ * The part of a report snapshot that may be shown to anonymous visitors of a
+ * public initiative page: aggregate results (charts, question analysis, goals,
+ * counts) without individual survey responses. The stored response rows are
+ * dropped; tableRowCount keeps how many responses the report covered.
+ * Returns null for a missing or unreadable snapshot.
+ */
+export function toPublicSnapshot(rawSnapshot) {
+  const normalized = normalizeSnapshot(rawSnapshot);
+  if (!normalized) return null;
+
+  const { config, results } = normalized;
+  const { tableRowCount } = getStoredRowInfo(results);
+
+  return {
+    version: normalized.version,
+    generatedAt: normalized.generatedAt,
+    config: pick(config, ['initiativeId', 'dateRange', 'questionSelections', 'trendConfig']),
+    results: {
+      ...pick(results, [
+        'reportId', 'initiativeName', 'generatedDate', 'summary', 'chartData',
+        'trendData', 'goals', 'explainability', 'aiInsights',
+      ]),
+      filteredTableData: [],
+      tableRowCount,
+      tableRowsTruncated: false,
+    },
+  };
+}
+
 // Converts a stored report row (with its report_data snapshot) into the props
 // ReportDashboard expects.
 export function parseReportForDashboard(report) {

@@ -2,7 +2,7 @@ const prepareMock = vi.hoisted(() => vi.fn());
 const sendAdminInviteEmailMock = vi.hoisted(() => vi.fn());
 const publishMock = vi.hoisted(() => vi.fn());
 
-vi.mock('crypto', () => ({ randomBytes: () => ({ toString: () => 'token123' }) }));
+vi.mock('crypto', async (importOriginal) => ({ ...(await importOriginal()), randomBytes: () => ({ toString: () => 'token123' }) }));
 
 vi.mock('@/lib/container/service-container', () => ({
   getServiceContainer: () => ({

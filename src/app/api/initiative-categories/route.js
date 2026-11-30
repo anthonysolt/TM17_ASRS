@@ -1,6 +1,7 @@
 import { db, initializeDatabase } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { requirePermission } from '@/lib/auth/server-auth';
+import { readJson, toErrorResponse } from '@/lib/api/http';
 
 /**
  * GET /api/initiative-categories
@@ -39,9 +40,11 @@ export async function GET(request) {
       total: relationships.length,
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error fetching initiative-category relationships:', error);
     return NextResponse.json(
-      { error: 'Failed to fetch relationships', details: error.message },
+      { error: 'Failed to fetch relationships' },
       { status: 500 }
     );
   }
@@ -58,7 +61,7 @@ export async function POST(request) {
     const auth = requirePermission(request, db, 'initiatives.manage');
     if (auth.error) return auth.error;
 
-    const body = await request.json();
+    const body = await readJson(request);
     const { initiative_id, category_id } = body;
 
     if (!initiative_id || !category_id) {
@@ -100,6 +103,8 @@ export async function POST(request) {
       { status: 201 }
     );
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     if (error.code === 'SQLITE_CONSTRAINT_UNIQUE' || error.code === '23505') {
       return NextResponse.json(
         { error: 'Initiative is already assigned to this category' },
@@ -108,7 +113,7 @@ export async function POST(request) {
     }
     console.error('Error linking initiative to category:', error);
     return NextResponse.json(
-      { error: 'Failed to link initiative to category', details: error.message },
+      { error: 'Failed to link initiative to category' },
       { status: 500 }
     );
   }
@@ -125,7 +130,7 @@ export async function DELETE(request) {
     const auth = requirePermission(request, db, 'initiatives.manage');
     if (auth.error) return auth.error;
 
-    const body = await request.json();
+    const body = await readJson(request);
     const { initiative_id, category_id } = body;
 
     if (!initiative_id || !category_id) {
@@ -151,9 +156,11 @@ export async function DELETE(request) {
       message: 'Initiative removed from category',
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error unlinking initiative from category:', error);
     return NextResponse.json(
-      { error: 'Failed to unlink initiative from category', details: error.message },
+      { error: 'Failed to unlink initiative from category' },
       { status: 500 }
     );
   }

@@ -15,6 +15,7 @@ import {
 import { computeQuestionSourceValue, syncQuestionSourcedGoals } from '@/lib/goals/question-source';
 import { queryInitiativeQuestions } from '@/lib/query-helpers';
 import { sameUpdatedAt } from '@/lib/updated-at';
+import { readJson, toErrorResponse } from '@/lib/api/http';
 import {
   GOAL_SOURCE_METHOD_VALUES,
   getMethodLabelForQuestionError,
@@ -125,9 +126,11 @@ export async function GET(request) {
       initiativeId: parseInt(initiativeId),
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error fetching goals:', error);
     return NextResponse.json(
-      { error: 'Failed to fetch goals', details: error.message },
+      { error: 'Failed to fetch goals' },
       { status: 500 }
     );
   }
@@ -140,7 +143,7 @@ export async function POST(request) {
     const auth = requirePermission(request, db, 'goals.manage');
     if (auth.error) return auth.error;
 
-    const body = await request.json();
+    const body = await readJson(request);
     const {
       initiative_id,
       goal_name,
@@ -279,9 +282,11 @@ export async function POST(request) {
       },
     }, { status: 201 });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error creating goal:', error);
     return NextResponse.json(
-      { error: 'Failed to create goal', details: error.message },
+      { error: 'Failed to create goal' },
       { status: 500 }
     );
   }
@@ -294,7 +299,7 @@ export async function PUT(request) {
     const auth = requirePermission(request, db, 'goals.manage');
     if (auth.error) return auth.error;
 
-    const body = await request.json();
+    const body = await readJson(request);
     const { goal_id, expected_updated_at, ...updates } = body;
 
     if (!goal_id) {
@@ -441,9 +446,11 @@ export async function PUT(request) {
       },
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error updating goal:', error);
     return NextResponse.json(
-      { error: 'Failed to update goal', details: error.message },
+      { error: 'Failed to update goal' },
       { status: 500 }
     );
   }
@@ -501,9 +508,11 @@ export async function DELETE(request) {
       message: `Goal ${goalId} deleted`,
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error deleting goal:', error);
     return NextResponse.json(
-      { error: 'Failed to delete goal', details: error.message },
+      { error: 'Failed to delete goal' },
       { status: 500 }
     );
   }

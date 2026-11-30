@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server';
-import { randomBytes } from 'crypto';
+import { createVerificationToken } from '@/lib/auth/verification-token';
+import { devVerificationUrl, emailLinkUnavailableResponse, emailNotSentMessage } from '@/lib/auth/verification-email';
 import { getServiceContainer } from '@/lib/container/service-container';
 import { logAudit } from '@/lib/audit';
 import EVENTS from '@/lib/events/event-types';
 import { requirePermission } from '@/lib/auth/server-auth';
+import { readJson, toErrorResponse } from '@/lib/api/http';
 
 export async function GET(request) {
   try {
@@ -29,6 +31,8 @@ export async function GET(request) {
 
     return NextResponse.json({ success: true, users, total: users.length });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Admin users GET error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
@@ -40,7 +44,7 @@ export async function POST(request) {
     const auth = requirePermission(request, db, 'users.manage');
     if (auth.error) return auth.error;
 
-    const body = await request.json();
+    const body = await readJson(request);
     const { first_name, last_name, phone_number, email, user_type } = body;
 
     const normalizedFirstName = String(first_name || '').trim();
@@ -65,14 +69,17 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Invalid email format' }, { status: 400 });
     }
 
+    const linkUnavailable = emailLinkUnavailableResponse();
+    if (linkUnavailable) return linkUnavailable;
+
     const existing = db.prepare('SELECT user_id, verified FROM user WHERE email = ?').get(normalizedEmail);
     if (existing) {
       if (!existing.verified) {
-        const token = randomBytes(32).toString('hex');
+        const { token, tokenHash } = createVerificationToken();
         const expiresAt = new Date(clock.now().getTime() + 24 * 60 * 60 * 1000).toISOString();
 
         db.prepare('UPDATE user SET verification_token = ?, token_expires_at = ? WHERE user_id = ?')
-          .run(token, expiresAt, existing.user_id);
+          .run(tokenHash, expiresAt, existing.user_id);
 
         let emailSent = true;
         try {
@@ -91,15 +98,13 @@ export async function POST(request) {
           invitedAt: clock.nowIso(),
         });
 
-        const devVerificationUrl = `${process.env.APP_URL || 'http://localhost:3000'}/verify?token=${token}`;
-
         return NextResponse.json({
           success: true,
           emailSent,
           message: emailSent
             ? 'This user exists but hasn\'t verified yet. A new invite email has been sent.'
-            : 'This user exists but hasn\'t verified yet. Email delivery is unavailable; use the verification link below.',
-          verificationUrl: process.env.NODE_ENV === 'production' ? undefined : devVerificationUrl,
+            : emailNotSentMessage('This user exists but hasn\'t verified yet.'),
+          verificationUrl: devVerificationUrl(token),
         });
       }
 
@@ -115,7 +120,7 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Invalid user type' }, { status: 400 });
     }
 
-    const token = randomBytes(32).toString('hex');
+    const { token, tokenHash } = createVerificationToken();
     const expiresAt = new Date(clock.now().getTime() + 24 * 60 * 60 * 1000).toISOString();
 
     const result = db.prepare(`
@@ -127,7 +132,7 @@ export async function POST(request) {
       normalizedPhone || null,
       normalizedEmail,
       typeRow.user_type_id,
-      token,
+      tokenHash,
       expiresAt
     );
 
@@ -156,15 +161,13 @@ export async function POST(request) {
       payload: { email: normalizedEmail, role: user_type },
     });
 
-    const devVerificationUrl = `${process.env.APP_URL || 'http://localhost:3000'}/verify?token=${token}`;
-
     return NextResponse.json({
       success: true,
       emailSent,
       message: emailSent
         ? `User created. An invite email has been sent to ${normalizedEmail}.`
-        : `User created. Email delivery is unavailable; use the verification link below for ${normalizedEmail}.`,
-      verificationUrl: process.env.NODE_ENV === 'production' ? undefined : devVerificationUrl,
+        : emailNotSentMessage(`User ${normalizedEmail} created.`),
+      verificationUrl: devVerificationUrl(token),
       user: {
         user_id: result.lastInsertRowid,
         first_name: normalizedFirstName,
@@ -175,6 +178,8 @@ export async function POST(request) {
       },
     }, { status: 201 });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Admin users POST error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
@@ -186,7 +191,7 @@ export async function PUT(request) {
     const auth = requirePermission(request, db, 'users.manage');
     if (auth.error) return auth.error;
 
-    const body = await request.json();
+    const body = await readJson(request);
     const { user_id, new_role } = body;
 
     if (!user_id || !new_role) {
@@ -234,6 +239,8 @@ export async function PUT(request) {
       message: `User role updated to ${new_role}`,
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Admin users PUT error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
@@ -276,6 +283,8 @@ export async function DELETE(request) {
       message: 'User deleted successfully',
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Admin users DELETE error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }

@@ -1,5 +1,6 @@
 const { parentPort, workerData } = require('node:worker_threads');
 const { Client } = require('pg');
+const { statementKind } = require('./postgres-sync-statements.cjs');
 
 const response = new Int32Array(workerData.responseBuffer, 0, 2);
 const bytes = new Uint8Array(workerData.responseBuffer, 8);
@@ -22,15 +23,6 @@ function resetConnection(failedClient, reason) {
   client = null;
   connecting = null;
   failedClient.end().catch((err) => console.error('[postgres-sync-worker] error closing failed connection:', err?.message || err));
-}
-
-function statementKind(text) {
-  const match = /^\s*(BEGIN|START\s+TRANSACTION|COMMIT|END|ROLLBACK)\b/i.exec(text);
-  if (!match) return null;
-  const word = match[1].toUpperCase();
-  if (word === 'BEGIN' || word.startsWith('START')) return 'begin';
-  if (word === 'ROLLBACK') return 'rollback';
-  return 'commit';
 }
 
 function transactionAbortedError() {
@@ -57,7 +49,8 @@ async function query(text, values) {
   }
 
   if (!client) {
-    const nextClient = new Client({ connectionString: workerData.connectionString });
+    // clientOptions carries the connection string, statement timeout and TLS settings (see postgres-sync.js).
+    const nextClient = new Client(workerData.clientOptions);
     nextClient.on('error', (error) => resetConnection(nextClient, error));
     nextClient.on('end', () => resetConnection(nextClient));
     client = nextClient;
@@ -85,7 +78,7 @@ parentPort.on('message', async ({ text, values }) => {
   let encoded;
   try {
     const result = await query(text, values);
-    encoded = Buffer.from(JSON.stringify({ ok: true, rows: result.rows, rowCount: result.rowCount }));
+    encoded = Buffer.from(JSON.stringify({ ok: true, rows: result.rows, rowCount: result.rowCount, command: result.command }));
   } catch (error) {
     try {
       encoded = encodeError(error.message, error.code, error.detail);

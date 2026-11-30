@@ -1,6 +1,8 @@
 import db from '../../../../lib/db.js';
 import { requirePermission } from '@/lib/auth/server-auth';
 import { logAudit } from '@/lib/audit';
+import { readJson, serverError, toErrorResponse } from '@/lib/api/http';
+import { invalidateSurveyDefinitions } from '@/lib/surveys/definition-cache';
 
 const VALID_TYPES = ['text', 'number', 'date', 'boolean', 'select', 'multiselect', 'rating', 'json', 'yesno'];
 const VALID_SCOPES = ['common', 'initiative_specific', 'staff_only'];
@@ -48,11 +50,9 @@ export async function GET(request) {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    console.error('[admin/fields GET] Error:', err);
-    return new Response(JSON.stringify({ error: err.message || String(err) }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    const httpError = toErrorResponse(err);
+    if (httpError) return httpError;
+    return serverError('/api/admin/fields', err);
   }
 }
 
@@ -61,7 +61,7 @@ export async function POST(request) {
     const auth = requirePermission(request, db, 'users.manage');
     if (auth.error) return auth.error;
 
-    const body = await request.json();
+    const body = await readJson(request);
     const { field_key, field_label, field_type, scope, initiative_id, options, validation_rules, is_filterable,
       is_core_question, is_initiative_specific } = body || {};
 
@@ -164,6 +164,8 @@ export async function POST(request) {
       field_options: createdOptions,
     };
 
+    // Survey takers must see this change (see definition-cache.js).
+    invalidateSurveyDefinitions();
     logAudit(db, {
       event: 'field.created',
       userEmail: auth.user?.email,
@@ -177,11 +179,9 @@ export async function POST(request) {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    console.error('[admin/fields POST] Error:', err);
-    return new Response(JSON.stringify({ error: err.message || String(err) }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    const httpError = toErrorResponse(err);
+    if (httpError) return httpError;
+    return serverError('/api/admin/fields', err);
   }
 }
 
@@ -208,7 +208,7 @@ export async function PUT(request) {
       });
     }
 
-    const body = await request.json();
+    const body = await readJson(request);
     const { field_label, field_type, scope, initiative_id, is_filterable, validation_rules, options,
       is_core_question, is_initiative_specific } = body || {};
 
@@ -297,6 +297,8 @@ export async function PUT(request) {
       field_options: updatedOptions,
     };
 
+    // Survey takers must see this change (see definition-cache.js).
+    invalidateSurveyDefinitions();
     logAudit(db, {
       event: 'field.updated',
       userEmail: auth.user?.email,
@@ -310,11 +312,9 @@ export async function PUT(request) {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    console.error('[admin/fields PUT] Error:', err);
-    return new Response(JSON.stringify({ error: err.message || String(err) }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    const httpError = toErrorResponse(err);
+    if (httpError) return httpError;
+    return serverError('/api/admin/fields', err);
   }
 }
 
@@ -348,6 +348,8 @@ export async function PATCH(request) {
       WHERE field_id = ?
     `).run(fieldId);
 
+    // Survey takers must see this change (see definition-cache.js).
+    invalidateSurveyDefinitions();
     logAudit(db, {
       event: 'field.classification_removed',
       userEmail: auth.user?.email,
@@ -361,11 +363,9 @@ export async function PATCH(request) {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    console.error('[admin/fields PATCH] Error:', err);
-    return new Response(JSON.stringify({ error: err.message || String(err) }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    const httpError = toErrorResponse(err);
+    if (httpError) return httpError;
+    return serverError('/api/admin/fields', err);
   }
 }
 
@@ -402,6 +402,8 @@ export async function DELETE(request) {
 
     db.prepare('DELETE FROM field WHERE field_id = ?').run(fieldId);
 
+    // Survey takers must see this change (see definition-cache.js).
+    invalidateSurveyDefinitions();
     logAudit(db, {
       event: 'field.deleted',
       userEmail: auth.user?.email,
@@ -415,10 +417,8 @@ export async function DELETE(request) {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    console.error('[admin/fields DELETE] Error:', err);
-    return new Response(JSON.stringify({ error: err.message || String(err) }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    const httpError = toErrorResponse(err);
+    if (httpError) return httpError;
+    return serverError('/api/admin/fields', err);
   }
 }

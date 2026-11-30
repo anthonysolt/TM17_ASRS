@@ -2,6 +2,7 @@ import { db, initializeDatabase } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { requirePermission } from '@/lib/auth/server-auth';
 import { logAudit } from '@/lib/audit';
+import { readJson, toErrorResponse } from '@/lib/api/http';
 
 /**
  * GET /api/categories/[id]
@@ -32,9 +33,11 @@ export async function GET(_request, { params }) {
       category,
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error fetching category:', error);
     return NextResponse.json(
-      { error: 'Failed to fetch category', details: error.message },
+      { error: 'Failed to fetch category' },
       { status: 500 }
     );
   }
@@ -52,7 +55,7 @@ export async function PUT(request, { params }) {
     if (auth.error) return auth.error;
 
     const { id } = await params;
-    const body = await request.json();
+    const body = await readJson(request);
     const { category_name, description } = body;
     const categoryId = Number(id);
 
@@ -121,9 +124,11 @@ export async function PUT(request, { params }) {
       category: updated,
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error updating category:', error);
     return NextResponse.json(
-      { error: 'Failed to update category', details: error.message },
+      { error: 'Failed to update category' },
       { status: 500 }
     );
   }
@@ -168,9 +173,11 @@ export async function DELETE(_request, { params }) {
       message: `Category "${existing.category_name}" deleted successfully`,
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error deleting category:', error);
     return NextResponse.json(
-      { error: 'Failed to delete category', details: error.message },
+      { error: 'Failed to delete category' },
       { status: 500 }
     );
   }

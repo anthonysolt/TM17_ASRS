@@ -21,6 +21,7 @@ import {
 } from '@/lib/analysis-methods';
 import { answerMatcher, computeAnswerAnalysis } from '@/lib/answer-analysis';
 import { loadQuestionOptions } from '@/lib/goals/question-source';
+import { readJson, toErrorResponse } from '@/lib/api/http';
 
 function startGenerationLog(db, payload) {
   return db.prepare(`
@@ -107,6 +108,8 @@ export async function GET(request) {
 
     return NextResponse.json({ reports: rows.map(toReportListItemDto) });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     try {
       alertDb(error, { route: '/api/reports GET' }).catch(() => void 0);
     } catch (e) {
@@ -114,7 +117,7 @@ export async function GET(request) {
     }
     console.error('Error fetching reports:', error);
     return NextResponse.json(
-      { error: 'Failed to fetch reports', details: error.message },
+      { error: 'Failed to fetch reports' },
       { status: 500 }
     );
   }
@@ -130,7 +133,7 @@ export async function POST(request) {
     const auth = requirePermission(request, db, 'reports.create');
     if (auth.error) return auth.error;
 
-    const body = await request.json();
+    const body = await readJson(request);
     const payloadValidation = validateReportCreatePayload(body);
     if (!payloadValidation.valid) {
       return NextResponse.json({ error: payloadValidation.error }, { status: 400 });
@@ -411,6 +414,8 @@ export async function POST(request) {
 
     return NextResponse.json({ success: true, reportId: result.lastInsertRowid });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     const { db } = getServiceContainer();
     if (generationLogId) {
       finishGenerationLog(db, generationLogId, {
@@ -427,7 +432,7 @@ export async function POST(request) {
     }
     console.error('Error creating report:', error);
     return NextResponse.json(
-      { error: 'Failed to create report', details: error.message },
+      { error: 'Failed to create report' },
       { status: 500 }
     );
   }
@@ -435,15 +440,15 @@ export async function POST(request) {
 
 export async function PUT(request) {
   try {
-    const body = await request.json();
+    const { db } = getServiceContainer();
+    const auth = requirePermission(request, db, 'reports.create');
+    if (auth.error) return auth.error;
+
+    const body = await readJson(request);
     const payloadValidation = validateReportUpdatePayload(body);
     if (!payloadValidation.valid) {
       return NextResponse.json({ error: payloadValidation.error }, { status: 400 });
     }
-
-    const { db } = getServiceContainer();
-    const auth = requirePermission(request, db, 'reports.create');
-    if (auth.error) return auth.error;
 
     const { id, name, description, status } = payloadValidation.value;
 
@@ -499,9 +504,11 @@ export async function PUT(request) {
 
     return NextResponse.json({ success: true, report: toReportDetailDto(updated) });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error updating report:', error);
     return NextResponse.json(
-      { error: 'Failed to update report', details: error.message },
+      { error: 'Failed to update report' },
       { status: 500 }
     );
   }
@@ -538,9 +545,11 @@ export async function DELETE(request) {
 
     return NextResponse.json({ success: true });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error deleting report:', error);
     return NextResponse.json(
-      { error: 'Failed to delete report', details: error.message },
+      { error: 'Failed to delete report' },
       { status: 500 }
     );
   }

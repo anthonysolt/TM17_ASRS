@@ -5,6 +5,7 @@
 
 import { buildReportFileName } from '@/lib/download-filename';
 import { buildGoalsCsvLines, buildGoalsHtmlTable, buildGoalsTsvLines } from '@/lib/goals/goal-display';
+import { neutralizeSpreadsheetCell } from '@/lib/spreadsheet-cell';
 
 const LABEL_KEY_PRIORITY = ['label', 'name', 'category', 'platform', 'period', 'date', 'month', 'metric', 'type'];
 const CHART_POINT_LIMIT = 12;
@@ -15,10 +16,10 @@ export function buildCsvLines(rows, goals) {
   if (rows.length > 0) {
     const columns = Object.keys(rows[0]);
     lines.push(
-      columns.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','),
+      columns.map((c) => `"${neutralizeSpreadsheetCell(c).replace(/"/g, '""')}"`).join(','),
       ...rows.map((row) =>
         columns.map((c) => {
-          const val = row[c] == null ? '' : String(row[c]);
+          const val = neutralizeSpreadsheetCell(row[c]);
           return `"${val.replace(/"/g, '""')}"`;
         }).join(',')
       ),
@@ -386,7 +387,7 @@ export function downloadReport(format, target, pdfOptions = {}) {
     const worksheet = [
       ...Object.entries(reportData)
         .filter(([key]) => key !== 'goals')
-        .map(([key, value]) => `${key}\t${value}`),
+        .map(([key, value]) => `${key}\t${neutralizeSpreadsheetCell(String(value).replace(/[\t\r\n]+/g, ' '))}`),
       ...(goals.length > 0 ? ['', ...buildGoalsTsvLines(goals)] : []),
     ].join('\n');
     const blob = new Blob([worksheet], {

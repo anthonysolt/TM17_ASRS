@@ -13,7 +13,7 @@ vi.mock('fs', () => ({
   },
 }));
 
-import { PUT } from '@/app/api/initiatives/[id]/route';
+import { GET, PUT } from '@/app/api/initiatives/[id]/route';
 import {
   closeTestDb,
   createAuthedRequestHeaders,
@@ -60,5 +60,29 @@ describe('/api/initiatives/:id PUT', () => {
     expect(row.initiative_name).toBe('Existing Initiative');
     expect(row.description).toBe('Existing description');
     expect(JSON.parse(row.settings).status).toBe('archived');
+  });
+});
+
+describe('/api/initiatives/:id GET', () => {
+  beforeEach(() => {
+    state.db = createTestDb();
+    process.env.NODE_ENV = 'development';
+  });
+  afterEach(() => {
+    closeTestDb(state.db);
+    process.env.NODE_ENV = 'test';
+  });
+
+  test('refuses a self-registered public account and allows staff', async () => {
+    const id = insertInitiative(state.db, { initiative_name: 'Private Initiative' });
+    const get = (tokens) => GET(
+      new Request(`http://localhost:3000/api/initiatives/${id}`, { headers: createAuthedRequestHeaders(tokens) }),
+      { params: Promise.resolve({ id: String(id) }) }
+    );
+
+    expect((await get(createSessionForRank(state.db, { rank: 10 }))).status).toBe(403);
+    const staff = await get(createSessionForRank(state.db, { rank: 50 }));
+    expect(staff.status).toBe(200);
+    expect((await staff.json()).initiative.name).toBe('Private Initiative');
   });
 });

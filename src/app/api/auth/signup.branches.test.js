@@ -2,7 +2,8 @@ const prepareMock = vi.hoisted(() => vi.fn());
 const sendSignupVerificationEmailMock = vi.hoisted(() => vi.fn());
 const nowMock = vi.hoisted(() => vi.fn(() => new Date('2026-03-05T00:00:00.000Z')));
 
-vi.mock('crypto', () => ({
+vi.mock('crypto', async (importOriginal) => ({
+  ...(await importOriginal()),
   randomBytes: () => ({ toString: () => 'token123' }),
 }));
 

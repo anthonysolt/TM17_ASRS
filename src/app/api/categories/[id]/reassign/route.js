@@ -2,6 +2,7 @@ import { db, initializeDatabase } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { requirePermission } from '@/lib/auth/server-auth';
 import { logAudit } from '@/lib/audit';
+import { readJson, toErrorResponse } from '@/lib/api/http';
 
 /**
  * POST /api/categories/[id]/reassign
@@ -17,7 +18,7 @@ export async function POST(request, { params }) {
 
     const { id } = await params;
     const fromId = Number(id);
-    const body = await request.json();
+    const body = await readJson(request);
     const toId = Number(body.reassign_to_category_id);
 
     if (!toId || Number.isNaN(toId) || toId === fromId) {
@@ -75,7 +76,9 @@ export async function POST(request, { params }) {
 
     return NextResponse.json({ success: true, message: `Reassigned ${reassigned} initiatives and deleted category` });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error reassigning category:', error);
-    return NextResponse.json({ error: 'Failed to reassign and delete category', details: error.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to reassign and delete category' }, { status: 500 });
   }
 }

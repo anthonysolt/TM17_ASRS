@@ -6,6 +6,7 @@
  */
 import { getScoreColor } from '@/lib/score-utils';
 import { getGoalSourceMethodLabel, methodNeedsAnswer } from '@/lib/analysis-methods';
+import { neutralizeSpreadsheetCell } from '@/lib/spreadsheet-cell';
 
 /** Calculate raw progress toward a goal independently of its scoring method. */
 export function getGoalProgress(goal) {
@@ -91,7 +92,7 @@ export function toGoalExportRows(goals = []) {
 }
 
 function quoteCsv(value) {
-  return `"${String(value).replace(/"/g, '""')}"`;
+  return `"${neutralizeSpreadsheetCell(value).replace(/"/g, '""')}"`;
 }
 
 /** CSV lines for a "Goals" section: title row, header row, one row per goal. */
@@ -105,7 +106,7 @@ export function buildGoalsCsvLines(goals = []) {
 
 /** Tab-separated lines for a "Goals" section of the spreadsheet download. */
 export function buildGoalsTsvLines(goals = []) {
-  const clean = (value) => String(value).replace(/[\t\r\n]+/g, ' ');
+  const clean = (value) => neutralizeSpreadsheetCell(String(value).replace(/[\t\r\n]+/g, ' '));
   return [
     'Goals',
     GOAL_EXPORT_HEADERS.join('\t'),

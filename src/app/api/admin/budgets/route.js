@@ -3,6 +3,7 @@
 import { NextResponse } from 'next/server';
 import { getServiceContainer } from '@/lib/container/service-container';
 import { requirePermission } from '@/lib/auth/server-auth';
+import { readJson, toErrorResponse } from '@/lib/api/http';
 
 function parsePositiveNumber(value) {
   const parsed = Number(value);
@@ -96,6 +97,8 @@ export async function GET(request) {
 
     return NextResponse.json({ success: true, budgets: rows });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('/api/admin/budgets GET error:', error);
     return NextResponse.json({ error: 'Failed to fetch budgets' }, { status: 500 });
   }
@@ -107,7 +110,7 @@ export async function POST(request) {
     const auth = requirePermission(request, db, 'budgets.manage');
     if (auth.error) return auth.error;
 
-    const body = await request.json();
+    const body = await readJson(request);
     const initiativeId = parsePositiveInteger(body.initiativeId);
     const fiscalYear = parsePositiveInteger(body.fiscalYear);
     const department = String(body.department || '').trim() || 'General';
@@ -163,6 +166,8 @@ export async function POST(request) {
       throw error;
     }
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('/api/admin/budgets POST error:', error);
     return NextResponse.json({ error: 'Failed to create budget' }, { status: 500 });
   }
@@ -174,7 +179,7 @@ export async function PUT(request) {
     const auth = requirePermission(request, db, 'budgets.manage');
     if (auth.error) return auth.error;
 
-    const body = await request.json();
+    const body = await readJson(request);
     const budgetId = parsePositiveInteger(body.budgetId);
     const initiativeId = parsePositiveInteger(body.initiativeId);
     const fiscalYear = parsePositiveInteger(body.fiscalYear);
@@ -239,6 +244,8 @@ export async function PUT(request) {
       throw error;
     }
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('/api/admin/budgets PUT error:', error);
     return NextResponse.json({ error: 'Failed to update budget' }, { status: 500 });
   }
@@ -266,6 +273,8 @@ export async function DELETE(request) {
 
     return NextResponse.json({ success: true, budgetId });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('/api/admin/budgets DELETE error:', error);
     return NextResponse.json({ error: 'Failed to delete budget' }, { status: 500 });
   }

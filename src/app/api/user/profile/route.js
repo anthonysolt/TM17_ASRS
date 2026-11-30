@@ -6,32 +6,29 @@
  * PUT  — update name, email, phone, password, and/or profile picture
  * DELETE — permanently delete own account from the database
  *
- * All three handlers require a valid session (minAccessRank: 10 = public+).
- *
- * Place this file at:
- *   src/app/api/user/profile/route.js
+ * All three handlers require a valid session.
+ * The profile_picture column is created by the schema/migrations; the app
+ * never runs DDL at request time.
  * ============================================================================
  */
 
 import { NextResponse } from 'next/server';
 import { getServiceContainer } from '@/lib/container/service-container';
-import { requireAuth } from '@/lib/auth/server-auth';
-import { hashPassword, verifyPassword } from '@/lib/auth/passwords';
+import { requireAuth, revokeUserSessions } from '@/lib/auth/server-auth';
+import { getNewPasswordError, hashPasswordAsync, verifyPasswordAsync } from '@/lib/auth/passwords';
+import { BODY_LIMITS, readJson, serverError } from '@/lib/api/http';
 
-// ─── Migration: add profile_picture column if it doesn't exist ───────────────
-function ensureProfilePictureColumn(db) {
-  try {
-    db.exec(`ALTER TABLE user ADD COLUMN profile_picture TEXT;`);
-  } catch {
-    // Column already exists — safe to ignore
-  }
-}
+// ~1 MB image as base64 (the browser limits the file to 1 MB).
+const MAX_PICTURE_CHARS = 1_400_000;
+// Only raster images as data URLs; no SVG (it can carry scripts) or remote URLs.
+const PICTURE_DATA_URL = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/;
+const MAX_NAME_LENGTH = 100;
+const MAX_EMAIL_LENGTH = 254;
 
 // ─── GET /api/user/profile ────────────────────────────────────────────────────
 export async function GET(request) {
   try {
     const { db } = getServiceContainer();
-    ensureProfilePictureColumn(db);
 
     const auth = requireAuth(request, db, { requireCsrf: false });
     if (auth.error) return auth.error;
@@ -59,8 +56,7 @@ export async function GET(request) {
 
     return NextResponse.json({ user, submissions });
   } catch (error) {
-    console.error('Profile GET error:', error);
-    return NextResponse.json({ error: 'Server error' }, { status: 500 });
+    return serverError('/api/user/profile GET', error, 'Server error');
   }
 }
 
@@ -68,13 +64,12 @@ export async function GET(request) {
 export async function PUT(request) {
   try {
     const { db } = getServiceContainer();
-    ensureProfilePictureColumn(db);
 
     const auth = requireAuth(request, db, { requireCsrf: true });
     if (auth.error) return auth.error;
 
     const { first_name, last_name, email, phone_number, current_password, new_password, profile_picture } =
-      await request.json();
+      await readJson(request, { maxBytes: BODY_LIMITS.profile });
 
     const normalizedFirst = String(first_name || '').trim();
     const normalizedLast  = String(last_name  || '').trim();
@@ -84,12 +79,16 @@ export async function PUT(request) {
       return NextResponse.json({ error: 'First name, last name, and email are required' }, { status: 400 });
     }
 
+    if (normalizedFirst.length > MAX_NAME_LENGTH || normalizedLast.length > MAX_NAME_LENGTH) {
+      return NextResponse.json({ error: `Names must be at most ${MAX_NAME_LENGTH} characters` }, { status: 400 });
+    }
+
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(normalizedEmail)) {
+    if (normalizedEmail.length > MAX_EMAIL_LENGTH || !emailRegex.test(normalizedEmail)) {
       return NextResponse.json({ error: 'Invalid email format' }, { status: 400 });
     }
 
-    if (phone_number && !/^\d{10}$/.test(phone_number.replace(/\D/g, ''))) {
+    if (phone_number && !/^\d{10}$/.test(String(phone_number).replace(/\D/g, ''))) {
       return NextResponse.json({ error: 'Phone number must be 10 digits' }, { status: 400 });
     }
 
@@ -102,25 +101,40 @@ export async function PUT(request) {
       return NextResponse.json({ error: 'That email is already in use by another account' }, { status: 409 });
     }
 
-    // Validate profile picture size (limit ~1 MB base64 ≈ 1_400_000 chars)
-    if (profile_picture && profile_picture.length > 1_400_000) {
-      return NextResponse.json({ error: 'Profile picture is too large. Please use an image under 1 MB.' }, { status: 400 });
+    if (profile_picture) {
+      if (typeof profile_picture !== 'string' || profile_picture.length > MAX_PICTURE_CHARS) {
+        return NextResponse.json({ error: 'Profile picture is too large. Please use an image under 1 MB.' }, { status: 400 });
+      }
+      if (!PICTURE_DATA_URL.test(profile_picture)) {
+        return NextResponse.json({ error: 'Profile picture must be a PNG, JPEG, GIF or WebP image.' }, { status: 400 });
+      }
     }
 
-    // Password change: require current password + validate new password
-    let newPasswordHash = null;
-    if (new_password) {
+    // Changing the email or the password requires the current password, so a
+    // stolen session can't be turned into a permanent account takeover.
+    const emailChanged = normalizedEmail !== String(auth.user.email || '').toLowerCase();
+    const needsPassword = Boolean(new_password) || emailChanged;
+    if (needsPassword) {
       if (!current_password) {
-        return NextResponse.json({ error: 'Current password is required to set a new password' }, { status: 400 });
-      }
-      if (new_password.length < 8) {
-        return NextResponse.json({ error: 'New password must be at least 8 characters' }, { status: 400 });
+        return NextResponse.json({
+          error: emailChanged && !new_password
+            ? 'Enter your current password to change your email'
+            : 'Current password is required to set a new password',
+        }, { status: 400 });
       }
       const currentUser = db.prepare('SELECT password FROM user WHERE user_id = ?').get(auth.user.user_id);
-      if (!verifyPassword(current_password, currentUser.password)) {
+      if (!(await verifyPasswordAsync(current_password, currentUser?.password))) {
         return NextResponse.json({ error: 'Current password is incorrect' }, { status: 401 });
       }
-      newPasswordHash = hashPassword(new_password);
+    }
+
+    let newPasswordHash = null;
+    if (new_password) {
+      const passwordError = getNewPasswordError(new_password);
+      if (passwordError) {
+        return NextResponse.json({ error: passwordError.replace(/^Password/, 'New password') }, { status: 400 });
+      }
+      newPasswordHash = await hashPasswordAsync(new_password);
     }
 
     // Build dynamic UPDATE
@@ -139,7 +153,15 @@ export async function PUT(request) {
     }
 
     values.push(auth.user.user_id);
-    db.prepare(`UPDATE user SET ${fields.join(', ')} WHERE user_id = ?`).run(...values);
+    // A new password or email signs out every other session of this account.
+    // Both happen together, so a failure can't change the password while the
+    // other sessions stay signed in.
+    db.transaction(() => {
+      db.prepare(`UPDATE user SET ${fields.join(', ')} WHERE user_id = ?`).run(...values);
+      if (newPasswordHash || emailChanged) {
+        revokeUserSessions(db, auth.user.user_id, { exceptSessionId: auth.session?.session_id ?? null });
+      }
+    })();
 
     // Return the fresh profile so the client can update auth store
     const updated = db.prepare(`
@@ -152,8 +174,7 @@ export async function PUT(request) {
 
     return NextResponse.json({ success: true, user: updated });
   } catch (error) {
-    console.error('Profile PUT error:', error);
-    return NextResponse.json({ error: 'Server error' }, { status: 500 });
+    return serverError('/api/user/profile PUT', error, 'Server error');
   }
 }
 
@@ -185,7 +206,6 @@ export async function DELETE(request) {
 
     return NextResponse.json({ success: true, message: 'Account deleted.' });
   } catch (error) {
-    console.error('Profile DELETE error:', error);
-    return NextResponse.json({ error: 'Server error' }, { status: 500 });
+    return serverError('/api/user/profile DELETE', error, 'Server error');
   }
 }

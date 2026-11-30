@@ -359,7 +359,7 @@ export default function GoalsTable({
         onGoalsChanged?.();
         return;
       }
-      if (!res.ok) throw new Error([data.error || 'Failed to update goal', data.details].filter(Boolean).join(': '));
+      if (!res.ok) throw new Error(data.error || 'Failed to update goal');
 
       onMessage?.('Goal updated successfully!');
       closeEditing(goalId);

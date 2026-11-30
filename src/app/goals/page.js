@@ -168,7 +168,7 @@ export default function GoalsPage() {
       });
 
       const data = await res.json();
-      if (!res.ok) throw new Error([data.error || 'Failed to create goal', data.details].filter(Boolean).join(': '));
+      if (!res.ok) throw new Error(data.error || 'Failed to create goal');
 
       setMessage('Goal created successfully!');
       setShowAddForm(false);

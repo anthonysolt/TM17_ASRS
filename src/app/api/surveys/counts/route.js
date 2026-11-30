@@ -24,6 +24,6 @@ export async function GET(request) {
     return NextResponse.json(countSubmissionsByTemplate(db, { initiativeId }));
   } catch (error) {
     console.error('Error counting survey responses:', error);
-    return NextResponse.json({ error: 'Failed to count survey responses', details: error.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to count survey responses' }, { status: 500 });
   }
 }

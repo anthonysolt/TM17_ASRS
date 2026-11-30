@@ -100,6 +100,7 @@ export default function ProfilePage() {
   // API Key state (admin only)
   const [apiKeyHint, setApiKeyHint]     = useState(null);
   const [apiKeySource, setApiKeySource] = useState('none');
+  const [storedKeyUnreadable, setStoredKeyUnreadable] = useState(false);
   const [newApiKey, setNewApiKey]       = useState('');
   const [apiKeyError, setApiKeyError]   = useState('');
   const [apiKeySuccess, setApiKeySuccess] = useState('');
@@ -136,6 +137,7 @@ export default function ProfilePage() {
         .then((data) => {
           setApiKeyHint(data.openai_key_hint || null);
           setApiKeySource(data.openai_source || 'none');
+          setStoredKeyUnreadable(Boolean(data.openai_stored_key_unreadable));
         })
         .catch(() => {});
     }
@@ -159,6 +161,7 @@ export default function ProfilePage() {
       const refreshData = await refreshRes.json();
       setApiKeyHint(refreshData.openai_key_hint || null);
       setApiKeySource(refreshData.openai_source || 'none');
+      setStoredKeyUnreadable(Boolean(refreshData.openai_stored_key_unreadable));
     } catch (err) {
       setApiKeyError(err.message || 'Failed to save API key.');
     } finally {
@@ -195,7 +198,8 @@ export default function ProfilePage() {
     setSaving(true);
     try {
       const res  = await apiFetch('/api/user/profile', { method: 'PUT', body: JSON.stringify(body) });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.user) throw new Error(data.error || 'Failed to save changes.');
       setProfile(data.user);
       setUser({ ...user, first_name: data.user.first_name, last_name: data.user.last_name });
       setCurrentPassword('');
@@ -406,6 +410,11 @@ export default function ProfilePage() {
                 onFocus={(e) => { e.target.style.borderColor = '#E67E22'; }}
                 onBlur={(e) => { e.target.style.borderColor = '#E5E7EB'; }}
               />
+              {profile?.email && email.trim().toLowerCase() !== String(profile.email).toLowerCase() && (
+                <p style={{ fontSize: '0.78rem', color: '#B45309', margin: '0.35rem 0 0' }}>
+                  Enter your current password below to change your email.
+                </p>
+              )}
             </div>
 
             <div style={{ marginBottom: '1rem' }}>
@@ -438,7 +447,7 @@ export default function ProfilePage() {
             <div>
               <h4 style={{ fontSize: '0.88rem', fontWeight: 700, color: '#374151', margin: '0 0 0.75rem' }}>Change Password</h4>
               <p style={{ fontSize: '0.78rem', color: '#9CA3AF', marginBottom: '0.75rem' }}>
-                Leave blank to keep your current password.
+                Leave blank to keep your current password. Your current password is also required to change your email.
               </p>
 
               <div style={{ marginBottom: '0.85rem' }}>
@@ -522,6 +531,11 @@ export default function ProfilePage() {
               {apiKeyHint && (
                 <div style={{ fontSize: '0.78rem', color: '#6B7280', marginTop: '0.25rem' }}>
                   Key: {apiKeyHint}
+                </div>
+              )}
+              {storedKeyUnreadable && (
+                <div style={{ fontSize: '0.78rem', color: '#B45309', marginTop: '0.25rem' }}>
+                  The key saved in settings can&apos;t be read with the server&apos;s current encryption key. Save the API key again.
                 </div>
               )}
             </div>

@@ -392,7 +392,7 @@ describe('/api/audit-log GET', () => {
 
     expect(res.status).toBe(500);
     expect(data.error).toBe('Failed to fetch audit log');
-    expect(data.details).toBe('Database connection failed');
+    expect(data.details).toBeUndefined();
   });
 
   test('handles null countRow gracefully (total defaults to 0)', async () => {

@@ -4,8 +4,10 @@ import path from 'path';
 import { getServiceContainer } from '@/lib/container/service-container';
 import { logAudit } from '@/lib/audit';
 import { toInitiativeDto } from '@/lib/adapters/initiative-adapter';
-import { requireAuth, requirePermission } from '@/lib/auth/server-auth';
+import { INITIATIVE_READ_PERMISSIONS, requireAnyPermission, requirePermission } from '@/lib/auth/server-auth';
 import { getOverallScoresByInitiative } from '@/lib/goals/perform-goal-update';
+import { readJson, toErrorResponse } from '@/lib/api/http';
+import { invalidateSurveyDefinitions } from '@/lib/surveys/definition-cache';
 
 const INITIATIVES_PATH = path.join(process.cwd(), 'src', 'data', 'initiatives.json');
 
@@ -29,7 +31,7 @@ async function syncInitiativesToJson(db) {
 export async function GET(request, { params }) {
   try {
     const { db } = getServiceContainer();
-    const auth = requireAuth(request, db);
+    const auth = requireAnyPermission(request, db, INITIATIVE_READ_PERMISSIONS);
     if (auth.error) return auth.error;
 
     const { id } = await params;
@@ -52,6 +54,8 @@ export async function GET(request, { params }) {
     const overallScore = getOverallScoresByInitiative(db, [row.initiative_id]).get(row.initiative_id) ?? null;
     return NextResponse.json({ initiative: toInitiativeDto({ ...row, overall_score: overallScore }) });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error fetching initiative:', error);
     return NextResponse.json({ error: 'Failed to load initiative' }, { status: 500 });
   }
@@ -69,7 +73,7 @@ export async function PUT(request, { params }) {
       return NextResponse.json({ error: 'Initiative not found' }, { status: 404 });
     }
 
-    const body = await request.json();
+    const body = await readJson(request);
     const name = body.name !== undefined
       ? String(body.name).trim()
       : existing.initiative_name;
@@ -92,6 +96,8 @@ export async function PUT(request, { params }) {
     const updated = db.prepare('SELECT * FROM initiative WHERE initiative_id = ?').get(Number(id));
     await syncInitiativesToJson(db);
 
+    // Survey takers must see this change (see definition-cache.js).
+    invalidateSurveyDefinitions();
     logAudit(db, {
       event: 'initiative.updated',
       userEmail: auth.user.email,
@@ -103,6 +109,8 @@ export async function PUT(request, { params }) {
     const overallScore = getOverallScoresByInitiative(db, [updated.initiative_id]).get(updated.initiative_id) ?? null;
     return NextResponse.json({ success: true, initiative: toInitiativeDto({ ...updated, overall_score: overallScore }) });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     if (error.code === 'SQLITE_CONSTRAINT_UNIQUE' || error.code === '23505') {
       return NextResponse.json({ error: 'Initiative with the same name already exists' }, { status: 409 });
     }
@@ -126,6 +134,8 @@ export async function DELETE(request, { params }) {
     db.prepare('DELETE FROM initiative WHERE initiative_id = ?').run(Number(id));
     await syncInitiativesToJson(db);
 
+    // Survey takers must see this change (see definition-cache.js).
+    invalidateSurveyDefinitions();
     logAudit(db, {
       event: 'initiative.deleted',
       userEmail: auth.user.email,
@@ -136,6 +146,8 @@ export async function DELETE(request, { params }) {
 
     return NextResponse.json({ success: true });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error deleting initiative:', error);
     return NextResponse.json({ error: 'Failed to delete initiative' }, { status: 500 });
   }

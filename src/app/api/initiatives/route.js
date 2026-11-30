@@ -4,8 +4,9 @@ import path from 'path';
 import { getServiceContainer } from '@/lib/container/service-container';
 import { logAudit } from '@/lib/audit';
 import { toInitiativeCreateInput, toInitiativeDto } from '@/lib/adapters/initiative-adapter';
-import { requireAuth, requirePermission } from '@/lib/auth/server-auth';
+import { INITIATIVE_READ_PERMISSIONS, requireAnyPermission, requirePermission } from '@/lib/auth/server-auth';
 import { getOverallScoresByInitiative } from '@/lib/goals/perform-goal-update';
+import { readJson, toErrorResponse } from '@/lib/api/http';
 
 const INITIATIVES_PATH = path.join(process.cwd(), 'src', 'data', 'initiatives.json');
 
@@ -29,7 +30,7 @@ async function syncInitiativesToJson(db) {
 export async function GET(request) {
   try {
     const { db } = getServiceContainer();
-    const auth = requireAuth(request, db);
+    const auth = requireAnyPermission(request, db, INITIATIVE_READ_PERMISSIONS);
     if (auth.error) return auth.error;
 
     const rows = db.prepare(`
@@ -49,6 +50,8 @@ export async function GET(request) {
     const initiatives = rows.map((row) => toInitiativeDto({ ...row, overall_score: scores.get(row.initiative_id) ?? null }));
     return NextResponse.json({ initiatives });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error fetching initiatives:', error);
     return NextResponse.json({ error: 'Failed to load initiatives' }, { status: 500 });
   }
@@ -60,7 +63,7 @@ export async function POST(request) {
     const auth = requirePermission(request, db, 'initiatives.manage');
     if (auth.error) return auth.error;
 
-    const body = await request.json();
+    const body = await readJson(request);
     const input = toInitiativeCreateInput(body);
 
     if (!input.name) {
@@ -98,13 +101,15 @@ export async function POST(request) {
       initiative: toInitiativeDto(row),
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     if (error.code === 'SQLITE_CONSTRAINT_UNIQUE' || error.code === '23505') {
       return NextResponse.json({ error: 'Initiative with the same name already exists' }, { status: 409 });
     }
 
     console.error('Error creating initiative:', error);
     return NextResponse.json(
-      { error: 'Failed to create initiative', details: error.message },
+      { error: 'Failed to create initiative' },
       { status: 500 }
     );
   }

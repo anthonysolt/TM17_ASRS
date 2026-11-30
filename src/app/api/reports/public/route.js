@@ -1,6 +1,19 @@
 import { NextResponse } from 'next/server';
 import { getServiceContainer } from '@/lib/container/service-container';
 import { isInitiativePublic } from '@/lib/adapters/initiative-adapter';
+import { toPublicSnapshot } from '@/lib/report-snapshot';
+
+// Anonymous visitors get aggregate results only, never individual responses.
+function publicReportData(raw, reportId) {
+  let parsed = null;
+  try {
+    parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch (error) {
+    console.warn(`/api/reports/public: report ${reportId} has unreadable report_data:`, error.message);
+    parsed = null;
+  }
+  return JSON.stringify(toPublicSnapshot(parsed) || {});
+}
 
 export async function GET(request) {
   try {
@@ -41,7 +54,7 @@ export async function GET(request) {
       display_order: Number(row.display_order || 0),
       created_at: row.created_at || null,
       published_at: row.published_at || null,
-      report_data: row.report_data || '{}',
+      report_data: publicReportData(row.report_data, row.id),
     }));
 
     return NextResponse.json({ reports });

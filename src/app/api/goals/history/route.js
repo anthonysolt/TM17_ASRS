@@ -100,7 +100,7 @@ export async function GET(request) {
   } catch (error) {
     console.error('Error fetching goal history:', error);
     return NextResponse.json(
-      { error: 'Failed to fetch goal history', details: error.message },
+      { error: 'Failed to fetch goal history' },
       { status: 500 }
     );
   }

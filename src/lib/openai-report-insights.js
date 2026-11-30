@@ -1,14 +1,8 @@
 import OpenAI from 'openai';
+import { resolveOpenAIKey } from '@/lib/openai-key';
 
 function resolveApiKey() {
-  try {
-    const db = require('@/lib/db').default;
-    const row = db.prepare("SELECT value FROM app_settings WHERE key = 'openai_api_key'").get();
-    if (row?.value) return row.value;
-  } catch {
-    // DB not ready or import cycle
-  }
-  return process.env.OPENAI_API_KEY || null;
+  return resolveOpenAIKey().key;
 }
 
 let _openai = null;

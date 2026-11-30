@@ -2,6 +2,8 @@ import db, { initializeDatabase } from '@/lib/db';
 import { NextResponse } from 'next/server';
 import { requirePermission } from '@/lib/auth/server-auth';
 import { logAudit } from '@/lib/audit';
+import { readJson, toErrorResponse } from '@/lib/api/http';
+import { invalidateSurveyDefinitions } from '@/lib/surveys/definition-cache';
 
 function toLocalYyyyMmDd(date) {
   const year = date.getFullYear();
@@ -17,7 +19,7 @@ export async function POST(request) {
     const auth = requirePermission(request, db, 'surveys.distribute');
     if (auth.error) return auth.error;
 
-    const body = await request.json();
+    const body = await readJson(request);
     const {
       survey_template_id,
       title,
@@ -84,6 +86,8 @@ export async function POST(request) {
       created_by_user_id || null
     );
 
+    // Survey takers must see this change (see definition-cache.js).
+    invalidateSurveyDefinitions();
     logAudit(db, {
       event: 'survey.created',
       userEmail: auth.user.email,
@@ -105,9 +109,11 @@ export async function POST(request) {
       message: `Distribution "${title}" created successfully`,
     }, { status: 201 });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error creating distribution:', error);
     return NextResponse.json(
-      { error: 'Failed to create distribution', details: error.message },
+      { error: 'Failed to create distribution' },
       { status: 500 }
     );
   }
@@ -163,9 +169,11 @@ export async function GET(request) {
 
     return NextResponse.json({ distributions });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error fetching distributions:', error);
     return NextResponse.json(
-      { error: 'Failed to fetch distributions', details: error.message },
+      { error: 'Failed to fetch distributions' },
       { status: 500 }
     );
   }
@@ -189,6 +197,8 @@ export async function DELETE(request) {
     }
 
     db.prepare('DELETE FROM survey_distribution WHERE distribution_id = ?').run(distributionId);
+    // Survey takers must see this change (see definition-cache.js).
+    invalidateSurveyDefinitions();
     logAudit(db, {
       event: 'survey_distribution.deleted',
       userEmail: auth.user?.email,
@@ -198,7 +208,9 @@ export async function DELETE(request) {
     });
     return NextResponse.json({ success: true, distributionId });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Error deleting distribution:', error);
-    return NextResponse.json({ error: 'Failed to delete distribution', details: error.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to delete distribution' }, { status: 500 });
   }
 }

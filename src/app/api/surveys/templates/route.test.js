@@ -122,6 +122,25 @@ describe('/api/surveys/templates integration', () => {
     expect(JSON.parse(reusableQuestion.validation_rules).ui_type).toBe('choice');
   });
 
+  test('POST shows a validation message thrown mid-save as 400 and saves nothing', async () => {
+    process.env.NODE_ENV = 'development';
+    const tokens = createSessionForRank(state.db, { rank: 100 });
+    const formsBefore = state.db.prepare('SELECT COUNT(*) AS n FROM form').get().n;
+
+    const res = await POST(new Request('http://localhost:3000/api/surveys/templates', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...createAuthedRequestHeaders(tokens, { csrf: true }) },
+      body: JSON.stringify({
+        title: 'Conflicting Survey',
+        questions: [{ text: { question: 'Q1', type: 'text', is_core_question: true, is_initiative_specific: true } }],
+      }),
+    }));
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe('A question cannot be both a core question and an initiative question');
+    expect(state.db.prepare('SELECT COUNT(*) AS n FROM form').get().n).toBe(formsBefore);
+  });
+
   test('POST reuses a core question and its options without duplicating either', async () => {
     process.env.NODE_ENV = 'development';
     const tokens = createSessionForRank(state.db, { rank: 100 });

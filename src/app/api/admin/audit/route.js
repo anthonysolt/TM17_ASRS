@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getServiceContainer } from '@/lib/container/service-container';
 import { requirePermission } from '@/lib/auth/server-auth';
+import { neutralizeSpreadsheetCell } from '@/lib/spreadsheet-cell';
 
 export async function GET(request) {
   try {
@@ -55,7 +56,7 @@ export async function GET(request) {
       const header = ['audit_id', 'created_at', 'event', 'user_email', 'target_type', 'target_id', 'payload'];
       const escapeCell = (v) => {
         if (v == null) return '';
-        const s = typeof v === 'string' ? v : String(v);
+        const s = neutralizeSpreadsheetCell(v);
         return s.includes(',') || s.includes('\n') || s.includes('"')
           ? `"${s.replace(/"/g, '""')}"`
           : s;

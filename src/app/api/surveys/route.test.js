@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { RATE_LIMITS } from '@/lib/rate-limit';
+import { processDueGoalSyncs } from '@/lib/goals/goal-sync-queue';
 const state = vi.hoisted(() => ({ db: null }));
 const dbProxy = vi.hoisted(() => ({
   prepare: (...args) => state.db.prepare(...args),
@@ -70,6 +73,35 @@ describe('/api/surveys integration', () => {
     expect((await post({ templateId: 9999, responses: { templateId: 9999, templateAnswers: {} } })).status).toBe(404);
   });
 
+  const postBody = (body) => POST(new Request('http://localhost:3000/api/surveys', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }));
+
+  test('POST refuses an oversized response with 413 before saving anything', async () => {
+    const { formId } = seedSurvey(state.db);
+    const res = await postBody({ templateId: formId, responses: { templateAnswers: {}, padding: 'x'.repeat(300 * 1024) } });
+
+    expect(res.status).toBe(413);
+    expect(state.db.prepare('SELECT COUNT(*) AS n FROM submission').get().n).toBe(0);
+  });
+
+  test('POST is rate limited per address', async () => {
+    vi.stubEnv('RATE_LIMIT_DISABLED', 'false');
+    state.db.exec('CREATE TABLE rate_limit (bucket_key TEXT PRIMARY KEY, window_start TEXT NOT NULL, hit_count INTEGER NOT NULL DEFAULT 0)');
+    // The address (no forwarding header in tests: "unknown") has used its whole window.
+    state.db.prepare('INSERT INTO rate_limit (bucket_key, window_start, hit_count) VALUES (?, ?, ?)')
+      .run(`surveySubmitIp:${createHash('sha256').update('unknown').digest('hex')}`, new Date().toISOString(), RATE_LIMITS.surveySubmitIp.limit);
+    try {
+      const { formId } = seedSurvey(state.db);
+      const res = await postBody({ templateId: formId, responses: { templateAnswers: {} } });
+
+      expect(res.status).toBe(429);
+      expect(state.db.prepare('SELECT COUNT(*) AS n FROM submission').get().n).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   test('POST stores the response only in submission / submission_value', async () => {
     const survey = seedSurvey(state.db, { title: 'Stored Survey' });
     // Older clients still send a name and email; they are ignored.
@@ -93,6 +125,59 @@ describe('/api/surveys integration', () => {
     expect(values).toEqual([{ value_text: 'Blue', value_number: null }, { value_text: null, value_number: 4 }]);
     // The old duplicate JSON table is gone.
     expect(state.db.prepare("SELECT COUNT(*) AS c FROM sqlite_master WHERE name = 'surveys'").get().c).toBe(0);
+  });
+
+  test('POST uses the same few statements however many answers there are', async () => {
+    const countStatements = async (answers, survey) => {
+      const prepare = vi.spyOn(dbProxy, 'prepare');
+      const res = await postResponse(survey, answers);
+      const count = prepare.mock.calls.length;
+      prepare.mockRestore();
+      expect(res.status).toBe(200);
+      return count;
+    };
+    const survey = seedSurvey(state.db, { title: 'Counted Survey' });
+
+    const one = await countStatements({ [survey.textId]: 'Blue' }, survey);
+    const two = await countStatements({ [survey.textId]: 'Blue', [survey.numberId]: 4 }, survey);
+
+    expect(two).toBe(one);
+    // Survey lookup, its questions, the submission, its answers, the
+    // distribution count and the goal-sync mark.
+    expect(two).toBeLessThanOrEqual(6);
+  });
+
+  test('POST queues the goal recalculation; the background job applies it', async () => {
+    const survey = seedSurvey(state.db, { title: 'Goal Survey' });
+    // A goal whose value is the average answer to the Score question.
+    const goalId = Number(state.db.prepare(`
+      INSERT INTO initiative_goal (initiative_id, goal_name, target_metric, target_value, current_value, source_root_field_id, source_method)
+      VALUES (?, 'Average score', 'score', 5, 0, ?, 'average')
+    `).run(survey.initiativeId, survey.numberId).lastInsertRowid);
+    const goalValue = () => state.db.prepare('SELECT current_value FROM initiative_goal WHERE goal_id = ?').get(goalId).current_value;
+
+    expect((await postResponse(survey, { [survey.numberId]: 4 })).status).toBe(200);
+
+    // Not recalculated during the request...
+    expect(goalValue()).toBe(0);
+    expect(state.db.prepare('SELECT dirty_since FROM goal_sync_state WHERE initiative_id = ?').get(survey.initiativeId).dirty_since)
+      .toEqual(expect.any(String));
+    // ...but by the next background run.
+    expect(processDueGoalSyncs(dbProxy)).toEqual([survey.initiativeId]);
+    expect(goalValue()).toBe(4);
+  });
+
+  test('POST counts the response on the active distribution', async () => {
+    const survey = seedSurvey(state.db, { title: 'Distributed Survey' });
+    state.db.prepare(`
+      INSERT INTO survey_distribution (survey_template_id, title, start_date, end_date, response_count)
+      VALUES (?, 'Now', '2000-01-01', '2999-12-31', 0)
+    `).run(String(survey.formId));
+
+    await postResponse(survey, { [survey.textId]: 'Blue' });
+    await postResponse(survey, { [survey.textId]: 'Red' });
+
+    expect(state.db.prepare('SELECT response_count FROM survey_distribution WHERE survey_template_id = ?').get(String(survey.formId)).response_count).toBe(2);
   });
 
   test('POST stores dropdown and multiple-choice labels as text', async () => {

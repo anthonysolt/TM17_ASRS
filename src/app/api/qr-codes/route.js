@@ -123,7 +123,7 @@ export async function GET(request) {
   } catch (error) {
     console.error('[QR Code List API] Error:', error);
     return NextResponse.json(
-      { error: 'Failed to fetch QR codes', details: error.message },
+      { error: 'Failed to fetch QR codes' },
       { status: 500 }
     );
   }
@@ -156,6 +156,6 @@ export async function DELETE(request) {
     return NextResponse.json({ success: true, qrCodeKey });
   } catch (error) {
     console.error('[QR Code DELETE API] Error:', error);
-    return NextResponse.json({ error: 'Failed to delete QR code', details: error.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to delete QR code' }, { status: 500 });
   }
 }

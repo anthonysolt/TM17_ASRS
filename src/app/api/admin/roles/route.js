@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServiceContainer } from '@/lib/container/service-container';
 import { requirePermission } from '@/lib/auth/server-auth';
 import { logAudit } from '@/lib/audit';
+import { readJson, toErrorResponse } from '@/lib/api/http';
 
 const SYSTEM_ROLES = ['admin', 'staff', 'public'];
 
@@ -48,6 +49,8 @@ export async function GET(request) {
       allPermissions,
     });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Roles GET error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
@@ -59,7 +62,7 @@ export async function POST(request) {
     const auth = requirePermission(request, db, 'users.manage');
     if (auth.error) return auth.error;
 
-    const { name, permissions } = await request.json();
+    const { name, permissions } = await readJson(request);
     const normalizedName = String(name || '').trim().toLowerCase().replace(/\s+/g, '_');
 
     if (!normalizedName) {
@@ -113,6 +116,8 @@ export async function POST(request) {
       },
     }, { status: 201 });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Roles POST error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
@@ -124,7 +129,7 @@ export async function PUT(request) {
     const auth = requirePermission(request, db, 'users.manage');
     if (auth.error) return auth.error;
 
-    const { user_type_id, permissions, name } = await request.json();
+    const { user_type_id, permissions, name } = await readJson(request);
 
     if (!user_type_id) {
       return NextResponse.json({ error: 'user_type_id is required' }, { status: 400 });
@@ -177,6 +182,8 @@ export async function PUT(request) {
 
     return NextResponse.json({ success: true, message: 'Role updated' });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Roles PUT error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
@@ -225,6 +232,8 @@ export async function DELETE(request) {
 
     return NextResponse.json({ success: true, message: 'Role deleted' });
   } catch (error) {
+    const httpError = toErrorResponse(error);
+    if (httpError) return httpError;
     console.error('Roles DELETE error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }

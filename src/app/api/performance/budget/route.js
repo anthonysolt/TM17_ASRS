@@ -131,7 +131,7 @@ export async function GET(request) {
   } catch (error) {
     console.error('Error fetching budget performance data:', error);
     return NextResponse.json(
-      { error: 'Failed to fetch budget data', details: error.message },
+      { error: 'Failed to fetch budget data' },
       { status: 500 }
     );
   }
